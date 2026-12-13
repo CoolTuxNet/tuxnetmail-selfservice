@@ -1,0 +1,24 @@
+{{- $configData := dict -}}
+{{- range $key, $val := .Values.env -}}
+  {{- if and (ne (toString $val) "") (not (kindIs "invalid" $val)) -}}
+    {{- $_ := set $configData $key (toString $val) -}}
+  {{- end -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tuxnet-mail-selfservice.fullname" . }}-config
+  labels:
+    {{- include "tuxnet-mail-selfservice.labels" . | nindent 4 }}
+  {{- with .Values.configMapAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- if $configData }}
+data:
+  {{- range $key, $val := $configData }}
+  {{ $key }}: {{ $val | quote }}
+  {{- end }}
+{{- else }}
+data: {}
+{{- end }}
