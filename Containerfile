@@ -30,7 +30,7 @@ ARG VERSION
 LABEL org.opencontainers.image.title="TuxNet-Mail Self-Service Portal" \
       org.opencontainers.image.description="Web portal for TuxNet-Mail users to change passwords and create prefixed mail aliases in PostgreSQL vmail." \
       org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="GPL-3.0-or-later"
 
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /usr/share/zoneinfo /usr/share/zoneinfo

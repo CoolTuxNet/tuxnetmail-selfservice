@@ -171,3 +171,9 @@ podman run -d --name tuxnet-mail \
 - **Liveness probe**: `GET /healthz` (HTTP 200)
 - **Readiness probe**: `GET /readyz` (HTTP 200 when PostgreSQL responds to `PING`, HTTP 503 otherwise)
 - Compatible with Kubernetes `restricted` Pod Security Standard (`runAsNonRoot: true`, `runAsUser: 65532`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`).
+
+---
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0** (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full license text.
