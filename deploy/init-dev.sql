@@ -5,15 +5,15 @@
 
 CREATE SCHEMA IF NOT EXISTS vmail;
 
-CREATE TABLE IF NOT EXISTS vmail.domain (
+CREATE TABLE IF NOT EXISTS vmail.domains (
     id     SERIAL PRIMARY KEY,
     domain VARCHAR(255) NOT NULL UNIQUE
 );
 
-CREATE TABLE IF NOT EXISTS vmail.account (
+CREATE TABLE IF NOT EXISTS vmail.accounts (
     id          SERIAL PRIMARY KEY,
     username    VARCHAR(64)  NOT NULL,
-    domain      VARCHAR(255) NOT NULL REFERENCES vmail.domain(domain),
+    domain      VARCHAR(255) NOT NULL REFERENCES vmail.domains(domain),
     password    VARCHAR(255) NOT NULL,
     quota       INTEGER      NOT NULL DEFAULT 0,
     enabled     BOOLEAN      NOT NULL DEFAULT FALSE,
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS vmail.account (
 CREATE TABLE IF NOT EXISTS vmail.aliases (
     id                   SERIAL PRIMARY KEY,
     source_username      VARCHAR(64),
-    source_domain        VARCHAR(255) NOT NULL REFERENCES vmail.domain(domain),
+    source_domain        VARCHAR(255) NOT NULL REFERENCES vmail.domains(domain),
     destination_username VARCHAR(64)  NOT NULL,
     destination_domain   VARCHAR(255) NOT NULL,
     enabled              BOOLEAN      NOT NULL DEFAULT FALSE,
@@ -41,12 +41,12 @@ CREATE TABLE IF NOT EXISTS vmail.tlspolicies (
     params VARCHAR(255)
 );
 
-INSERT INTO vmail.domain (id, domain) VALUES
+INSERT INTO vmail.domains (id, domain) VALUES
     (2, 'example.net'),
     (3, 'example.com')
 ON CONFLICT (domain) DO NOTHING;
 
-INSERT INTO vmail.account (id, username, domain, password, quota, enabled, sendonly, prefix, admin) VALUES
+INSERT INTO vmail.accounts (id, username, domain, password, quota, enabled, sendonly, prefix, admin) VALUES
     (5, 'system_client', 'example.net', '{SHA512-CRYPT}$6$TuxNetDevSalt001$C4AWa/CHXNj9mUu6WlGxf8I2lJiMFVSK1SxeeWzdvyCEcmobiuwU3EOcIEyASrx2B.qu0tu.Z0MkHl1Plfvq81', 1,    TRUE, TRUE,  '',    FALSE),
     (6, 'lukas.weber',   'example.net', '{SHA512-CRYPT}$6$TuxNetDevSalt001$C4AWa/CHXNj9mUu6WlGxf8I2lJiMFVSK1SxeeWzdvyCEcmobiuwU3EOcIEyASrx2B.qu0tu.Z0MkHl1Plfvq81', 2048, TRUE, FALSE, 'lw-', FALSE),
     (2, 'alex.meier',    'example.net', '{SHA512-CRYPT}$6$TuxNetDevSalt001$C4AWa/CHXNj9mUu6WlGxf8I2lJiMFVSK1SxeeWzdvyCEcmobiuwU3EOcIEyASrx2B.qu0tu.Z0MkHl1Plfvq81', 2048, TRUE, FALSE, 'am-', TRUE),
@@ -66,7 +66,7 @@ INSERT INTO vmail.tlspolicies (domain, policy, params) VALUES
     ('web.de',  'dane-only', NULL)
 ON CONFLICT (domain) DO NOTHING;
 
-SELECT setval(pg_get_serial_sequence('vmail.domain', 'id'),      COALESCE((SELECT MAX(id) FROM vmail.domain), 1));
-SELECT setval(pg_get_serial_sequence('vmail.account', 'id'),     COALESCE((SELECT MAX(id) FROM vmail.account), 1));
+SELECT setval(pg_get_serial_sequence('vmail.domains', 'id'),      COALESCE((SELECT MAX(id) FROM vmail.domains), 1));
+SELECT setval(pg_get_serial_sequence('vmail.accounts', 'id'),     COALESCE((SELECT MAX(id) FROM vmail.accounts), 1));
 SELECT setval(pg_get_serial_sequence('vmail.aliases', 'id'),     COALESCE((SELECT MAX(id) FROM vmail.aliases), 1));
 SELECT setval(pg_get_serial_sequence('vmail.tlspolicies', 'id'), COALESCE((SELECT MAX(id) FROM vmail.tlspolicies), 1));

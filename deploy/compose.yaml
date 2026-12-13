@@ -31,9 +31,9 @@ services:
       DB_PASSWORD: vmail-dev-password
       DB_SSLMODE: disable
       DB_SCHEMA: vmail
-      DB_TABLE_ACCOUNT: account
+      DB_TABLE_ACCOUNT: accounts
       DB_TABLE_ALIASES: aliases
-      DB_TABLE_DOMAIN: domain
+      DB_TABLE_DOMAIN: domains
       DB_TABLE_TLSPOLICIES: tlspolicies
       PASSWORD_SCHEME: SHA512-CRYPT
       SESSION_SECRET: "dev-only-session-secret-change-in-production-0123456789"
