@@ -1,0 +1,72 @@
+1. Get the application URL by running these commands:
+{{- if .Values.httpRoute.enabled }}
+  TuxNet-Mail Self-Service Portal is exposed via Gateway API HTTPRoute:
+  {{- if .Values.httpRoute.hostnames }}
+  {{- range .Values.httpRoute.hostnames }}
+  echo "https://{{ . }}/"
+  {{- end }}
+  {{- else if .Values.gateway.enabled }}
+  export GATEWAY_IP=$(kubectl get gateway {{ include "tuxnet-mail-selfservice.fullname" . }} --namespace {{ .Release.Namespace }} -o jsonpath='{.status.addresses[0].value}')
+  echo "http://$GATEWAY_IP/"
+  {{- else }}
+  echo "Inspect your Gateway address to access TuxNet-Mail Self-Service Portal (HTTPRoute: {{ include "tuxnet-mail-selfservice.fullname" . }}):"
+  kubectl get httproute {{ include "tuxnet-mail-selfservice.fullname" . }} --namespace {{ .Release.Namespace }}
+  {{- end }}
+{{- else if .Values.ingress.enabled }}
+{{- range $host := .Values.ingress.hosts }}
+  {{- range .paths }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}{{ .path }}
+  {{- end }}
+{{- end }}
+{{- else if contains "NodePort" .Values.service.type }}
+  export NODE_PORT=$(kubectl get --namespace {{ .Release.Namespace }} -o jsonpath="{.spec.ports[0].nodePort}" services {{ include "tuxnet-mail-selfservice.fullname" . }})
+  export NODE_IP=$(kubectl get nodes --namespace {{ .Release.Namespace }} -o jsonpath="{.items[0].status.addresses[0].address}")
+  echo http://$NODE_IP:$NODE_PORT/
+{{- else if contains "LoadBalancer" .Values.service.type }}
+     NOTE: It may take a few minutes for the LoadBalancer IP to be available.
+           You can watch the status of by running 'kubectl get --namespace {{ .Release.Namespace }} svc -w {{ include "tuxnet-mail-selfservice.fullname" . }}'
+  export SERVICE_IP=$(kubectl get svc --namespace {{ .Release.Namespace }} {{ include "tuxnet-mail-selfservice.fullname" . }} --template "{{"{{ range (index .status.loadBalancer.ingress 0) }}{{.}}{{ end }}"}}")
+  echo http://$SERVICE_IP:{{ .Values.service.port }}/
+{{- else if contains "ClusterIP" .Values.service.type }}
+  echo "TuxNet-Mail Self-Service Portal is accessible inside the cluster or via port-forwarding:"
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "tuxnet-mail-selfservice.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  echo "Visit: http://127.0.0.1:{{ .Values.service.port }}/"
+{{- end }}
+
+2. Configuration & Secrets:
+  - Non-sensitive environment variables are supplied via ConfigMap '{{ include "tuxnet-mail-selfservice.fullname" . }}-config'.
+  - Any changes made in 'values.yaml' under 'env:' will automatically roll out to the pods via ConfigMap checksum tracking.
+{{- if .Values.secret.existingSecret }}
+  - Sensitive environment variables are loaded from existing Secret '{{ .Values.secret.existingSecret }}'.
+{{- else if .Values.secret.create }}
+  - Sensitive environment variables are supplied via Secret '{{ include "tuxnet-mail-selfservice.fullname" . }}-secret'.
+  - Any changes made in 'values.yaml' under 'secret.data:' will automatically roll out to the pods via Secret checksum tracking.
+{{- else }}
+  - Chart-managed Secret creation is disabled; ensure credentials are provided via 'extraEnv' or 'extraEnvFrom'.
+{{- end }}
+
+{{- $secretData := .Values.secret.data | default dict -}}
+{{- $env := .Values.env | default dict -}}
+3. Health Endpoints:
+  - Liveness / Startup: GET /healthz (HTTP 200)
+  - Readiness:          GET /readyz  (HTTP 200 when PostgreSQL responds to PING, HTTP 503 otherwise)
+{{- if and (not .Values.secret.existingSecret) (not $secretData.SESSION_SECRET) (not .Values.extraEnv) (not .Values.extraEnvFrom) }}
+
+WARNING: SESSION_SECRET is not configured.
+  The application will generate an ephemeral secret on startup, invalidating active
+  sessions on pod restart and preventing multi-replica deployments from sharing sessions.
+  Generate a secret with `openssl rand -hex 32` and configure `secret.data.SESSION_SECRET`
+  or `secret.existingSecret`.
+{{- end }}
+{{- if and (not .Values.secret.existingSecret) (not $secretData.DB_PASSWORD) (not $secretData.DATABASE_URL) (not .Values.extraEnv) (not .Values.extraEnvFrom) }}
+
+WARNING: Neither DB_PASSWORD nor DATABASE_URL is configured.
+  Provide PostgreSQL credentials via `secret.data`, `secret.existingSecret`, `extraEnv`,
+  or `extraEnvFrom` so the portal can connect to the `vmail` database.
+{{- end }}
+{{- if eq (toString $env.COOKIE_SECURE) "false" }}
+
+WARNING: COOKIE_SECURE is set to "false".
+  Only disable Secure cookies for local plain-HTTP development. Keep `env.COOKIE_SECURE="true"`
+  behind a TLS-terminating Ingress or Gateway in production.
+{{- end }}
