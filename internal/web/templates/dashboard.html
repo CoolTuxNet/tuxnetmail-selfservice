@@ -1,0 +1,189 @@
+{{define "content"}}
+{{if .GlobalNotice}}
+<div class="alert alert-success" role="status">{{.GlobalNotice}}</div>
+{{end}}
+{{if .GlobalError}}
+<div class="alert alert-error" role="alert">{{.GlobalError}}</div>
+{{end}}
+
+<div class="grid-two">
+  <section class="card">
+    <div class="card-header">
+      <h1>{{.T.AliasTitle}}</h1>
+      <p class="subtitle">{{.T.AliasSubtitle}}</p>
+    </div>
+
+    {{if .AliasNotice}}
+    <div class="alert alert-success" role="status">{{.AliasNotice}}</div>
+    {{end}}
+    {{if .AliasError}}
+    <div class="alert alert-error" role="alert">{{.AliasError}}</div>
+    {{end}}
+
+    {{if .AliasPrefixBlocked}}
+    <div class="alert alert-info" role="status">{{.T.AliasNoPrefixNotice}}</div>
+    {{else if not .Domains}}
+    <div class="alert alert-info" role="status">{{.T.AliasNoDomainsNotice}}</div>
+    {{else}}
+    <form method="post" action="/aliases" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <div class="field">
+        <label for="domain">{{.T.AliasDomainLabel}}</label>
+        <select id="domain" name="domain" required>
+          {{range .Domains}}
+          <option value="{{.}}"{{if eq . $.SelectedDomain}} selected{{end}}>{{.}}</option>
+          {{end}}
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="alias">{{.T.AliasLocalLabel}}</label>
+        <div class="prefix-input-group">
+          {{if .Account.Prefix}}
+          <span class="prefix-addon" title="Prefix">{{.Account.Prefix}}</span>
+          {{end}}
+          <input
+            id="alias"
+            name="alias"
+            type="text"
+            value="{{.AliasInput}}"
+            placeholder="{{.T.AliasLocalPlaceholder}}"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            maxlength="{{.AliasMaxLength}}"
+            required>
+        </div>
+        <p class="hint">{{.T.AliasPrefixHint}}</p>
+      </div>
+
+      <p class="dest-note">
+        {{.T.AliasDestinationNote}} <code>{{.Account.Email}}</code>
+      </p>
+
+      <button type="submit" class="btn btn-primary">{{.T.AliasSubmitButton}}</button>
+    </form>
+    {{end}}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2>{{.T.PasswordTitle}}</h2>
+      <p class="subtitle">{{.T.PasswordSubtitle}}</p>
+    </div>
+
+    {{if .PasswordNotice}}
+    <div class="alert alert-success" role="status">{{.PasswordNotice}}</div>
+    {{end}}
+    {{if .PasswordError}}
+    <div class="alert alert-error" role="alert">{{.PasswordError}}</div>
+    {{end}}
+
+    <form method="post" action="/password" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <div class="field">
+        <label for="current_password">{{.T.CurrentPasswordLabel}}</label>
+        <input
+          id="current_password"
+          name="current_password"
+          type="password"
+          autocomplete="current-password"
+          required>
+      </div>
+
+      <div class="field">
+        <label for="new_password">{{.T.NewPasswordLabel}}</label>
+        <input
+          id="new_password"
+          name="new_password"
+          type="password"
+          autocomplete="new-password"
+          minlength="{{.PasswordMinLength}}"
+          required>
+      </div>
+
+      <div class="field">
+        <label for="confirm_password">{{.T.ConfirmPasswordLabel}}</label>
+        <input
+          id="confirm_password"
+          name="confirm_password"
+          type="password"
+          autocomplete="new-password"
+          minlength="{{.PasswordMinLength}}"
+          required>
+        <p class="hint">{{.PasswordHintText}}</p>
+      </div>
+
+      <button type="submit" class="btn btn-primary">{{.T.PasswordSubmitButton}}</button>
+    </form>
+  </section>
+</div>
+
+<section class="card card-section">
+  <div class="card-header card-header-row">
+    <div>
+      <h2>{{.T.AliasListTitle}}{{if .Account.Prefix}} <span class="count-badge">{{len .Aliases}}</span>{{end}}</h2>
+      <p class="subtitle">{{.AliasListSubtitleText}}</p>
+    </div>
+  </div>
+
+  {{if .AliasListNotice}}
+  <div class="alert alert-success" role="status">{{.AliasListNotice}}</div>
+  {{end}}
+  {{if .AliasListError}}
+  <div class="alert alert-error" role="alert">{{.AliasListError}}</div>
+  {{end}}
+
+  {{if not .Account.Prefix}}
+  <p class="empty-state">{{.T.AliasListNoPrefix}}</p>
+  {{else if .Aliases}}
+  <div class="table-wrap">
+    <table class="alias-table">
+      <thead>
+        <tr>
+          <th scope="col">{{.T.AliasColAddress}}</th>
+          <th scope="col" class="col-status">{{.T.AliasColStatus}}</th>
+          <th scope="col" class="col-actions">{{.T.AliasColActions}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Aliases}}
+        <tr>
+          <td><code class="alias-address">{{.SourceEmail}}</code></td>
+          <td class="col-status">
+            {{if .Enabled}}
+            <span class="status-badge status-enabled">{{$.T.AliasStatusEnabled}}</span>
+            {{else}}
+            <span class="status-badge status-disabled">{{$.T.AliasStatusDisabled}}</span>
+            {{end}}
+          </td>
+          <td class="col-actions">
+            <div class="row-actions">
+              <form method="post" action="/aliases/{{.ID}}/status" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                {{if .Enabled}}
+                <input type="hidden" name="enabled" value="false">
+                <button type="submit" class="btn btn-outline btn-sm">{{$.T.AliasActionDeactivate}}</button>
+                {{else}}
+                <input type="hidden" name="enabled" value="true">
+                <button type="submit" class="btn btn-outline btn-sm">{{$.T.AliasActionActivate}}</button>
+                {{end}}
+              </form>
+              <form method="post" action="/aliases/{{.ID}}/delete" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-danger btn-sm">{{$.T.AliasActionDelete}}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="empty-state">{{.AliasListEmptyText}}</p>
+  {{end}}
+</section>
+{{end}}

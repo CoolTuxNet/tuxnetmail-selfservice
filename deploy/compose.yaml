@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: docker.io/library/postgres:17-alpine
+    environment:
+      POSTGRES_DB: vmail
+      POSTGRES_USER: vmail
+      POSTGRES_PASSWORD: vmail-dev-password
+    volumes:
+      - ./init-dev.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vmail -d vmail"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  tuxnet-mail:
+    build:
+      context: ..
+      dockerfile: Containerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      LISTEN_ADDR: ":8080"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: vmail
+      DB_USER: vmail
+      DB_PASSWORD: vmail-dev-password
+      DB_SSLMODE: disable
+      DB_SCHEMA: vmail
+      DB_TABLE_ACCOUNT: account
+      DB_TABLE_ALIASES: aliases
+      DB_TABLE_DOMAIN: domain
+      DB_TABLE_TLSPOLICIES: tlspolicies
+      PASSWORD_SCHEME: SHA512-CRYPT
+      SESSION_SECRET: "dev-only-session-secret-change-in-production-0123456789"
+      COOKIE_SECURE: "false"
+      LOG_FORMAT: text
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

@@ -1,0 +1,814 @@
+package web
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"tuxnet-mail/internal/auth"
+	"tuxnet-mail/internal/db"
+)
+
+const (
+	testAdminTOTPSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+	testUserTOTPSecret  = "KRSXG5CTMVRXEZLUJBSWY3DPEHPK3PXP"
+)
+
+func loginTestUser(t *testing.T, handler http.Handler, email, password, totpSecret string) (*http.Cookie, string) {
+	t.Helper()
+
+	recGet := httptest.NewRecorder()
+	handler.ServeHTTP(recGet, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET /login status = %d, want 200", recGet.Code)
+	}
+	loginCSRF := extractCSRF(t, recGet.Body.String())
+
+	form := url.Values{
+		"csrf_token": {loginCSRF},
+		"email":      {email},
+		"password":   {password},
+	}
+	reqPost := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	reqPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, c := range recGet.Result().Cookies() {
+		reqPost.AddCookie(c)
+	}
+	recPost := httptest.NewRecorder()
+	handler.ServeHTTP(recPost, reqPost)
+	if recPost.Code != http.StatusSeeOther || recPost.Header().Get("Location") != "/2fa/verify" {
+		t.Fatalf("POST /login for %s got %d -> %q, want 303 -> /2fa/verify", email, recPost.Code, recPost.Header().Get("Location"))
+	}
+
+	var pendingCookie *http.Cookie
+	for _, c := range recPost.Result().Cookies() {
+		if c.Name == auth.Pending2FACookieName {
+			pendingCookie = c
+		}
+	}
+	if pendingCookie == nil {
+		t.Fatalf("expected pending 2FA cookie for %s", email)
+	}
+
+	reqVerifyPage := httptest.NewRequest(http.MethodGet, "/2fa/verify", nil)
+	reqVerifyPage.AddCookie(pendingCookie)
+	recVerifyPage := httptest.NewRecorder()
+	handler.ServeHTTP(recVerifyPage, reqVerifyPage)
+	if recVerifyPage.Code != http.StatusOK {
+		t.Fatalf("GET /2fa/verify for %s status = %d, want 200", email, recVerifyPage.Code)
+	}
+	verifyCSRF := extractCSRF(t, recVerifyPage.Body.String())
+
+	code, err := auth.GenerateTOTPCode(totpSecret, time.Now())
+	if err != nil {
+		t.Fatalf("GenerateTOTPCode failed: %v", err)
+	}
+	reqVerify := httptest.NewRequest(http.MethodPost, "/2fa/verify", strings.NewReader(url.Values{
+		"csrf_token": {verifyCSRF},
+		"code":       {code},
+	}.Encode()))
+	reqVerify.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqVerify.AddCookie(pendingCookie)
+	recVerify := httptest.NewRecorder()
+	handler.ServeHTTP(recVerify, reqVerify)
+	if recVerify.Code != http.StatusSeeOther || recVerify.Header().Get("Location") != "/" {
+		t.Fatalf("POST /2fa/verify for %s got %d -> %q, want 303 -> /", email, recVerify.Code, recVerify.Header().Get("Location"))
+	}
+
+	var sessCookie *http.Cookie
+	for _, c := range recVerify.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			sessCookie = c
+		}
+	}
+	if sessCookie == nil {
+		t.Fatalf("expected session cookie for %s", email)
+	}
+
+	reqDash := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqDash.AddCookie(sessCookie)
+	recDash := httptest.NewRecorder()
+	handler.ServeHTTP(recDash, reqDash)
+	if recDash.Code != http.StatusOK {
+		t.Fatalf("GET / for %s status = %d, want 200", email, recDash.Code)
+	}
+	return sessCookie, extractCSRF(t, recDash.Body.String())
+}
+
+func newAdminTestStore(t *testing.T) (*mockStore, string) {
+	t.Helper()
+	hasher := auth.NewHasher(auth.SchemeSHA512Crypt, 1000)
+	pwHash, err := hasher.Hash("AdminPass!2026")
+	if err != nil {
+		t.Fatalf("Hash failed: %v", err)
+	}
+	store := &mockStore{
+		accounts: map[string]*db.Account{
+			"alex.meier@example.net": {
+				ID:         2,
+				Username:   "alex.meier",
+				Domain:     "example.net",
+				Password:   pwHash,
+				Quota:      2048,
+				Enabled:    true,
+				SendOnly:   false,
+				Prefix:     "am-",
+				Admin:      true,
+				TOTPSecret: testAdminTOTPSecret,
+			},
+			"clara.fischer@example.net": {
+				ID:         7,
+				Username:   "clara.fischer",
+				Domain:     "example.net",
+				Password:   pwHash,
+				Quota:      2048,
+				Enabled:    true,
+				SendOnly:   false,
+				Prefix:     "cf-",
+				Admin:      false,
+				TOTPSecret: testUserTOTPSecret,
+			},
+		},
+		domainRecords: []db.Domain{
+			{ID: 2, Domain: "example.net"},
+			{ID: 3, Domain: "example.com"},
+		},
+		aliases: []createdAlias{
+			{id: 1, sourceUser: "postmaster", sourceDom: "example.net", destUser: "alex.meier", destDom: "example.net", enabled: true},
+			{id: 2, sourceUser: "cf-invoices", sourceDom: "example.net", destUser: "clara.fischer", destDom: "example.net", enabled: true},
+		},
+		tlsPolicies: []db.TLSPolicy{
+			{ID: 1, Domain: "gmx.de", Policy: "encrypt", Params: ""},
+		},
+	}
+	return store, "AdminPass!2026"
+}
+
+func TestAdminAccessControl(t *testing.T) {
+	store, password := newAdminTestStore(t)
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+
+	// 1. Unauthenticated access redirects to /login.
+	for _, path := range []string{"/admin", "/admin/", "/admin/accounts", "/admin/domains", "/admin/aliases", "/admin/tlspolicies"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+			t.Fatalf("unauthenticated GET %s = %d -> %q, want 303 -> /login", path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+
+	// 2. Regular non-admin user must not see Admin link and gets 403 on all admin routes.
+	userCookie, userCSRF := loginTestUser(t, handler, "clara.fischer@example.net", password, testUserTOTPSecret)
+
+	reqDash := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqDash.AddCookie(userCookie)
+	recDash := httptest.NewRecorder()
+	handler.ServeHTTP(recDash, reqDash)
+	if strings.Contains(recDash.Body.String(), `href="/admin/accounts"`) {
+		t.Fatal("non-admin user should not see Admin navigation link on dashboard")
+	}
+
+	for _, path := range []string{"/admin", "/admin/", "/admin/accounts", "/admin/domains", "/admin/aliases", "/admin/tlspolicies"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(userCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("non-admin GET %s status = %d, want 403", path, rec.Code)
+		}
+	}
+
+	postRoutes := []string{
+		"/admin/accounts",
+		"/admin/accounts/2/update",
+		"/admin/accounts/2/delete",
+		"/admin/accounts/2/reset-2fa",
+		"/admin/domains",
+		"/admin/domains/2/update",
+		"/admin/domains/2/delete",
+		"/admin/aliases",
+		"/admin/aliases/1/update",
+		"/admin/aliases/1/delete",
+		"/admin/tlspolicies",
+		"/admin/tlspolicies/1/update",
+		"/admin/tlspolicies/1/delete",
+	}
+	for _, path := range postRoutes {
+		form := url.Values{"csrf_token": {userCSRF}, "domain": {"evil.example"}, "policy": {"none"}}
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(userCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("non-admin POST %s status = %d, want 403", path, rec.Code)
+		}
+	}
+	if len(store.accounts) != 2 || len(store.domainRecords) != 2 || len(store.aliases) != 2 || len(store.tlsPolicies) != 1 {
+		t.Fatal("non-admin requests must not mutate store state")
+	}
+
+	// 3. Revoking admin=FALSE in DB takes effect immediately for an active session.
+	adminCookie, _ := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
+	reqOK := httptest.NewRequest(http.MethodGet, "/admin/accounts", nil)
+	reqOK.AddCookie(adminCookie)
+	recOK := httptest.NewRecorder()
+	handler.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("admin GET /admin/accounts status = %d, want 200", recOK.Code)
+	}
+
+	store.accounts["alex.meier@example.net"].Admin = false
+	reqRevoked := httptest.NewRequest(http.MethodGet, "/admin/accounts", nil)
+	reqRevoked.AddCookie(adminCookie)
+	recRevoked := httptest.NewRecorder()
+	handler.ServeHTTP(recRevoked, reqRevoked)
+	if recRevoked.Code != http.StatusForbidden {
+		t.Fatalf("revoked admin GET /admin/accounts status = %d, want 403", recRevoked.Code)
+	}
+}
+
+func TestAdminDomainsCRUD(t *testing.T) {
+	store, password := newAdminTestStore(t)
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+	adminCookie, csrf := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
+
+	// Admin sees navigation link and /admin redirects to /admin/accounts.
+	reqDash := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqDash.AddCookie(adminCookie)
+	recDash := httptest.NewRecorder()
+	handler.ServeHTTP(recDash, reqDash)
+	if !strings.Contains(recDash.Body.String(), `href="/admin/accounts"`) {
+		t.Fatal("expected Admin navigation link on dashboard for admin user")
+	}
+
+	reqIdx := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	reqIdx.AddCookie(adminCookie)
+	recIdx := httptest.NewRecorder()
+	handler.ServeHTTP(recIdx, reqIdx)
+	if recIdx.Code != http.StatusSeeOther || recIdx.Header().Get("Location") != "/admin/accounts" {
+		t.Fatalf("GET /admin = %d -> %q, want 303 -> /admin/accounts", recIdx.Code, recIdx.Header().Get("Location"))
+	}
+
+	// Create valid domain.
+	formCreate := url.Values{"csrf_token": {csrf}, "domain": {"Example.ORG"}}
+	reqCreate := httptest.NewRequest(http.MethodPost, "/admin/domains", strings.NewReader(formCreate.Encode()))
+	reqCreate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCreate.AddCookie(adminCookie)
+	recCreate := httptest.NewRecorder()
+	handler.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusSeeOther || recCreate.Header().Get("Location") != "/admin/domains" {
+		t.Fatalf("POST /admin/domains = %d -> %q, want 303 -> /admin/domains", recCreate.Code, recCreate.Header().Get("Location"))
+	}
+
+	// Duplicate domain returns 409 Conflict.
+	reqDup := httptest.NewRequest(http.MethodPost, "/admin/domains", strings.NewReader(formCreate.Encode()))
+	reqDup.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDup.AddCookie(adminCookie)
+	recDup := httptest.NewRecorder()
+	handler.ServeHTTP(recDup, reqDup)
+	if recDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate POST /admin/domains = %d, want 409", recDup.Code)
+	}
+
+	// Invalid domain returns 400 Bad Request.
+	formBad := url.Values{"csrf_token": {csrf}, "domain": {"not_a_valid_domain"}}
+	reqBad := httptest.NewRequest(http.MethodPost, "/admin/domains", strings.NewReader(formBad.Encode()))
+	reqBad.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBad.AddCookie(adminCookie)
+	recBad := httptest.NewRecorder()
+	handler.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid POST /admin/domains = %d, want 400", recBad.Code)
+	}
+
+	// Find created domain ID.
+	var newDomainID int64
+	for _, d := range store.domainRecords {
+		if d.Domain == "example.org" {
+			newDomainID = d.ID
+		}
+	}
+	if newDomainID == 0 {
+		t.Fatal("expected example.org to be stored")
+	}
+
+	// Edit page renders prefilled form and Domains table omits the ID column.
+	reqEdit := httptest.NewRequest(http.MethodGet, "/admin/domains?edit="+strconv.FormatInt(newDomainID, 10), nil)
+	reqEdit.AddCookie(adminCookie)
+	recEdit := httptest.NewRecorder()
+	handler.ServeHTTP(recEdit, reqEdit)
+	editBody := recEdit.Body.String()
+	if recEdit.Code != http.StatusOK || !strings.Contains(editBody, `value="example.org"`) {
+		t.Fatalf("GET /admin/domains?edit=%d status=%d, expected prefilled example.org", newDomainID, recEdit.Code)
+	}
+	if strings.Contains(editBody, `>#`+strconv.FormatInt(newDomainID, 10)+`<`) {
+		t.Fatalf("did not expect domain ID column in /admin/domains table")
+	}
+
+	// Rename unused domain.
+	formRename := url.Values{"csrf_token": {csrf}, "domain": {"renamed.org"}}
+	reqRename := httptest.NewRequest(http.MethodPost, "/admin/domains/"+strconv.FormatInt(newDomainID, 10)+"/update", strings.NewReader(formRename.Encode()))
+	reqRename.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqRename.AddCookie(adminCookie)
+	recRename := httptest.NewRecorder()
+	handler.ServeHTTP(recRename, reqRename)
+	if recRename.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/domains/%d/update status = %d, want 303", newDomainID, recRename.Code)
+	}
+
+	// Attempting to rename or delete in-use domain (example.net, id=2) returns 409 Conflict.
+	reqInUseUpd := httptest.NewRequest(http.MethodPost, "/admin/domains/2/update", strings.NewReader(url.Values{"csrf_token": {csrf}, "domain": {"other.net"}}.Encode()))
+	reqInUseUpd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqInUseUpd.AddCookie(adminCookie)
+	recInUseUpd := httptest.NewRecorder()
+	handler.ServeHTTP(recInUseUpd, reqInUseUpd)
+	if recInUseUpd.Code != http.StatusConflict {
+		t.Fatalf("rename in-use domain status = %d, want 409", recInUseUpd.Code)
+	}
+
+	reqInUseDel := httptest.NewRequest(http.MethodPost, "/admin/domains/2/delete", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqInUseDel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqInUseDel.AddCookie(adminCookie)
+	recInUseDel := httptest.NewRecorder()
+	handler.ServeHTTP(recInUseDel, reqInUseDel)
+	if recInUseDel.Code != http.StatusConflict {
+		t.Fatalf("delete in-use domain status = %d, want 409", recInUseDel.Code)
+	}
+
+	// Delete unused domain succeeds.
+	reqDel := httptest.NewRequest(http.MethodPost, "/admin/domains/"+strconv.FormatInt(newDomainID, 10)+"/delete", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqDel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDel.AddCookie(adminCookie)
+	recDel := httptest.NewRecorder()
+	handler.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusSeeOther {
+		t.Fatalf("delete unused domain status = %d, want 303", recDel.Code)
+	}
+	if len(store.domainRecords) != 2 {
+		t.Fatalf("expected 2 remaining domains, got %d", len(store.domainRecords))
+	}
+
+	// Language switcher preserves /admin/domains path.
+	reqLang := httptest.NewRequest(http.MethodPost, "/lang", strings.NewReader(url.Values{"lang": {"de"}, "next": {"/admin/domains"}}.Encode()))
+	reqLang.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recLang := httptest.NewRecorder()
+	handler.ServeHTTP(recLang, reqLang)
+	if recLang.Code != http.StatusSeeOther || recLang.Header().Get("Location") != "/admin/domains" {
+		t.Fatalf("POST /lang from /admin/domains = %d -> %q, want 303 -> /admin/domains", recLang.Code, recLang.Header().Get("Location"))
+	}
+}
+
+func TestAdminAccountsCRUD(t *testing.T) {
+	store, password := newAdminTestStore(t)
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+	adminCookie, csrf := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
+
+	// 1. Create a new account.
+	formCreate := url.Values{
+		"csrf_token":       {csrf},
+		"username":         {"alice.smith"},
+		"domain":           {"example.com"},
+		"password":         {"AliceSecret!2026"},
+		"confirm_password": {"AliceSecret!2026"},
+		"quota":            {"4096"},
+		"prefix":           {"as-"},
+		"enabled":          {"true"},
+	}
+	reqCreate := httptest.NewRequest(http.MethodPost, "/admin/accounts", strings.NewReader(formCreate.Encode()))
+	reqCreate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCreate.AddCookie(adminCookie)
+	recCreate := httptest.NewRecorder()
+	handler.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusSeeOther || recCreate.Header().Get("Location") != "/admin/accounts" {
+		t.Fatalf("POST /admin/accounts = %d -> %q, want 303 -> /admin/accounts", recCreate.Code, recCreate.Header().Get("Location"))
+	}
+
+	alice, ok := store.accounts["alice.smith@example.com"]
+	if !ok {
+		t.Fatal("expected alice.smith@example.com in store")
+	}
+	if alice.Quota != 4096 || alice.Prefix != "as-" || !alice.Enabled || alice.SendOnly || alice.Admin {
+		t.Fatalf("unexpected created account fields: %+v", alice)
+	}
+	verified, err := auth.VerifyPassword("AliceSecret!2026", alice.Password)
+	if err != nil || !verified {
+		t.Fatalf("created account password verification failed: ok=%v err=%v", verified, err)
+	}
+	origAliceHash := alice.Password
+
+	// 2. Duplicate account returns 409 Conflict.
+	reqDup := httptest.NewRequest(http.MethodPost, "/admin/accounts", strings.NewReader(formCreate.Encode()))
+	reqDup.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDup.AddCookie(adminCookie)
+	recDup := httptest.NewRecorder()
+	handler.ServeHTTP(recDup, reqDup)
+	if recDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate POST /admin/accounts = %d, want 409", recDup.Code)
+	}
+
+	// 3. Edit account without changing password keeps existing hash and updates flags/quota.
+	aliceIDStr := strconv.FormatInt(alice.ID, 10)
+	formUpdateNoPw := url.Values{
+		"csrf_token": {csrf},
+		"username":   {"alice.smith"},
+		"domain":     {"example.net"},
+		"quota":      {"8192"},
+		"prefix":     {"asm-"},
+		"enabled":    {"true"},
+		"admin":      {"true"},
+	}
+	reqUpd := httptest.NewRequest(http.MethodPost, "/admin/accounts/"+aliceIDStr+"/update", strings.NewReader(formUpdateNoPw.Encode()))
+	reqUpd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqUpd.AddCookie(adminCookie)
+	recUpd := httptest.NewRecorder()
+	handler.ServeHTTP(recUpd, reqUpd)
+	if recUpd.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/accounts/%s/update (no pw) status = %d, want 303", aliceIDStr, recUpd.Code)
+	}
+	aliceUpdated := store.accounts["alice.smith@example.net"]
+	if aliceUpdated == nil {
+		t.Fatal("expected updated account at alice.smith@example.net")
+	}
+	if aliceUpdated.Password != origAliceHash || aliceUpdated.Quota != 8192 || aliceUpdated.Prefix != "asm-" || !aliceUpdated.Admin {
+		t.Fatalf("unexpected updated account: %+v", aliceUpdated)
+	}
+
+	// 4. Edit account with new password updates hash.
+	formUpdatePw := url.Values{
+		"csrf_token":       {csrf},
+		"username":         {"alice.smith"},
+		"domain":           {"example.net"},
+		"password":         {"AliceNewPass!2026"},
+		"confirm_password": {"AliceNewPass!2026"},
+		"quota":            {"8192"},
+		"prefix":           {"asm-"},
+		"enabled":          {"true"},
+	}
+	reqUpdPw := httptest.NewRequest(http.MethodPost, "/admin/accounts/"+aliceIDStr+"/update", strings.NewReader(formUpdatePw.Encode()))
+	reqUpdPw.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqUpdPw.AddCookie(adminCookie)
+	recUpdPw := httptest.NewRecorder()
+	handler.ServeHTTP(recUpdPw, reqUpdPw)
+	if recUpdPw.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/accounts/%s/update (with pw) status = %d, want 303", aliceIDStr, recUpdPw.Code)
+	}
+	verifiedNew, err := auth.VerifyPassword("AliceNewPass!2026", store.accounts["alice.smith@example.net"].Password)
+	if err != nil || !verifiedNew {
+		t.Fatalf("new password failed verification: ok=%v err=%v", verifiedNew, err)
+	}
+
+	// 5. Self-lockout and self-delete protections for currently signed-in admin (id=2).
+	formSelfDemote := url.Values{
+		"csrf_token": {csrf},
+		"username":   {"alex.meier"},
+		"domain":     {"example.net"},
+		"quota":      {"2048"},
+		"prefix":     {"am-"},
+		"enabled":    {"true"},
+	}
+	reqDemote := httptest.NewRequest(http.MethodPost, "/admin/accounts/2/update", strings.NewReader(formSelfDemote.Encode()))
+	reqDemote.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDemote.AddCookie(adminCookie)
+	recDemote := httptest.NewRecorder()
+	handler.ServeHTTP(recDemote, reqDemote)
+	if recDemote.Code != http.StatusBadRequest {
+		t.Fatalf("self-demote status = %d, want 400", recDemote.Code)
+	}
+	if !store.accounts["alex.meier@example.net"].Admin {
+		t.Fatal("admin must not be able to revoke own admin flag")
+	}
+
+	reqSelfDel := httptest.NewRequest(http.MethodPost, "/admin/accounts/2/delete", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqSelfDel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqSelfDel.AddCookie(adminCookie)
+	recSelfDel := httptest.NewRecorder()
+	handler.ServeHTTP(recSelfDel, reqSelfDel)
+	if recSelfDel.Code != http.StatusBadRequest {
+		t.Fatalf("self-delete status = %d, want 400", recSelfDel.Code)
+	}
+	if store.accounts["alex.meier@example.net"] == nil {
+		t.Fatal("admin must not be able to delete own account")
+	}
+
+	// 6. Admin updating own account (including password) re-issues a valid session cookie.
+	formSelfUpdate := url.Values{
+		"csrf_token":       {csrf},
+		"username":         {"alex.meier"},
+		"domain":           {"example.net"},
+		"password":         {"AlexRotated!2026"},
+		"confirm_password": {"AlexRotated!2026"},
+		"quota":            {"4096"},
+		"prefix":           {"am-"},
+		"enabled":          {"true"},
+		"admin":            {"true"},
+	}
+	reqSelfUpd := httptest.NewRequest(http.MethodPost, "/admin/accounts/2/update", strings.NewReader(formSelfUpdate.Encode()))
+	reqSelfUpd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqSelfUpd.AddCookie(adminCookie)
+	recSelfUpd := httptest.NewRecorder()
+	handler.ServeHTTP(recSelfUpd, reqSelfUpd)
+	if recSelfUpd.Code != http.StatusSeeOther {
+		t.Fatalf("self-update status = %d, want 303", recSelfUpd.Code)
+	}
+	var rotatedCookie *http.Cookie
+	for _, c := range recSelfUpd.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			rotatedCookie = c
+		}
+	}
+	if rotatedCookie == nil {
+		t.Fatal("expected re-issued session cookie after admin updated own password")
+	}
+	reqAfterSelf := httptest.NewRequest(http.MethodGet, "/admin/accounts", nil)
+	reqAfterSelf.AddCookie(rotatedCookie)
+	recAfterSelf := httptest.NewRecorder()
+	handler.ServeHTTP(recAfterSelf, reqAfterSelf)
+	if recAfterSelf.Code != http.StatusOK {
+		t.Fatalf("GET /admin/accounts with rotated cookie status = %d, want 200", recAfterSelf.Code)
+	}
+	adminCookie = rotatedCookie
+	csrf = extractCSRF(t, recAfterSelf.Body.String())
+
+	// 7. Delete another account succeeds.
+	reqDel := httptest.NewRequest(http.MethodPost, "/admin/accounts/"+aliceIDStr+"/delete", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqDel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDel.AddCookie(adminCookie)
+	recDel := httptest.NewRecorder()
+	handler.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusSeeOther {
+		t.Fatalf("delete account status = %d, want 303", recDel.Code)
+	}
+	if store.accounts["alice.smith@example.net"] != nil {
+		t.Fatal("expected deleted account to be removed from store")
+	}
+
+	// 8. Bad CSRF token is rejected with 403.
+	reqBadCSRF := httptest.NewRequest(http.MethodPost, "/admin/accounts/7/delete", strings.NewReader(url.Values{"csrf_token": {"invalid"}}.Encode()))
+	reqBadCSRF.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBadCSRF.AddCookie(adminCookie)
+	recBadCSRF := httptest.NewRecorder()
+	handler.ServeHTTP(recBadCSRF, reqBadCSRF)
+	if recBadCSRF.Code != http.StatusForbidden {
+		t.Fatalf("bad CSRF on delete account status = %d, want 403", recBadCSRF.Code)
+	}
+}
+
+func TestAdminAliasesCRUD(t *testing.T) {
+	store, password := newAdminTestStore(t)
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+	adminCookie, csrf := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
+
+	// 1. GET /admin/aliases lists all aliases across users (including unprefixed).
+	reqList := httptest.NewRequest(http.MethodGet, "/admin/aliases", nil)
+	reqList.AddCookie(adminCookie)
+	recList := httptest.NewRecorder()
+	handler.ServeHTTP(recList, reqList)
+	if recList.Code != http.StatusOK {
+		t.Fatalf("GET /admin/aliases status = %d, want 200", recList.Code)
+	}
+	body := recList.Body.String()
+	for _, want := range []string{"postmaster@example.net", "cf-invoices@example.net"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected alias %q in admin aliases list", want)
+		}
+	}
+
+	// 2. Create unprefixed alias and fan-out alias with same source -> different destination.
+	for _, destUser := range []string{"alex.meier", "clara.fischer"} {
+		form := url.Values{
+			"csrf_token":           {csrf},
+			"source_username":      {"info"},
+			"source_domain":        {"example.net"},
+			"destination_username": {destUser},
+			"destination_domain":   {"example.net"},
+			"enabled":              {"true"},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/admin/aliases", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(adminCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("POST /admin/aliases (info -> %s) status = %d, want 303", destUser, rec.Code)
+		}
+	}
+
+	// 3. Exact duplicate alias returns 409 Conflict.
+	dupForm := url.Values{
+		"csrf_token":           {csrf},
+		"source_username":      {"info"},
+		"source_domain":        {"example.net"},
+		"destination_username": {"alex.meier"},
+		"destination_domain":   {"example.net"},
+		"enabled":              {"true"},
+	}
+	reqDup := httptest.NewRequest(http.MethodPost, "/admin/aliases", strings.NewReader(dupForm.Encode()))
+	reqDup.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDup.AddCookie(adminCookie)
+	recDup := httptest.NewRecorder()
+	handler.ServeHTTP(recDup, reqDup)
+	if recDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate POST /admin/aliases status = %d, want 409", recDup.Code)
+	}
+
+	// 4. Create catch-all alias (empty source_username) forwarding to an external address.
+	catchAllForm := url.Values{
+		"csrf_token":           {csrf},
+		"source_username":      {""},
+		"source_domain":        {"example.com"},
+		"destination_username": {"archive+mail"},
+		"destination_domain":   {"external.example"},
+		"enabled":              {"true"},
+	}
+	reqCatchAll := httptest.NewRequest(http.MethodPost, "/admin/aliases", strings.NewReader(catchAllForm.Encode()))
+	reqCatchAll.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCatchAll.AddCookie(adminCookie)
+	recCatchAll := httptest.NewRecorder()
+	handler.ServeHTTP(recCatchAll, reqCatchAll)
+	if recCatchAll.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/aliases (catch-all) status = %d, want 303", recCatchAll.Code)
+	}
+
+	var catchAllID int64
+	for _, a := range store.aliases {
+		if a.sourceUser == "" && a.sourceDom == "example.com" {
+			catchAllID = a.id
+		}
+	}
+	if catchAllID == 0 {
+		t.Fatal("expected catch-all alias in store")
+	}
+
+	// 5. Edit catch-all alias: disable and update destination.
+	editForm := url.Values{
+		"csrf_token":           {csrf},
+		"source_username":      {""},
+		"source_domain":        {"example.com"},
+		"destination_username": {"alex.meier"},
+		"destination_domain":   {"example.net"},
+	}
+	reqUpd := httptest.NewRequest(http.MethodPost, "/admin/aliases/"+strconv.FormatInt(catchAllID, 10)+"/update", strings.NewReader(editForm.Encode()))
+	reqUpd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqUpd.AddCookie(adminCookie)
+	recUpd := httptest.NewRecorder()
+	handler.ServeHTTP(recUpd, reqUpd)
+	if recUpd.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/aliases/%d/update status = %d, want 303", catchAllID, recUpd.Code)
+	}
+	updated, err := store.GetAliasByID(t.Context(), catchAllID)
+	if err != nil {
+		t.Fatalf("GetAliasByID(%d) failed: %v", catchAllID, err)
+	}
+	if updated.Enabled || updated.DestinationEmail() != "alex.meier@example.net" {
+		t.Fatalf("unexpected updated alias: %+v", updated)
+	}
+
+	// 6. Delete alias succeeds.
+	reqDel := httptest.NewRequest(http.MethodPost, "/admin/aliases/"+strconv.FormatInt(catchAllID, 10)+"/delete", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqDel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDel.AddCookie(adminCookie)
+	recDel := httptest.NewRecorder()
+	handler.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/aliases/%d/delete status = %d, want 303", catchAllID, recDel.Code)
+	}
+	if _, err := store.GetAliasByID(t.Context(), catchAllID); err == nil {
+		t.Fatal("expected deleted alias to be absent from store")
+	}
+}
+
+func TestAdminTLSPoliciesCRUD(t *testing.T) {
+	store, password := newAdminTestStore(t)
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+	adminCookie, csrf := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
+
+	// 1. GET /admin/tlspolicies renders existing policy (gmx.de -> encrypt) and all 8 policy levels.
+	reqList := httptest.NewRequest(http.MethodGet, "/admin/tlspolicies", nil)
+	reqList.AddCookie(adminCookie)
+	recList := httptest.NewRecorder()
+	handler.ServeHTTP(recList, reqList)
+	if recList.Code != http.StatusOK {
+		t.Fatalf("GET /admin/tlspolicies status = %d, want 200", recList.Code)
+	}
+	listBody := recList.Body.String()
+	if !strings.Contains(listBody, "gmx.de") || !strings.Contains(listBody, "dane-only") || !strings.Contains(listBody, "fingerprint") {
+		t.Fatal("expected existing gmx.de policy and Postfix policy levels in /admin/tlspolicies")
+	}
+
+	// 2. Create TLS policy with subdomain wildcard and params.
+	formCreate := url.Values{
+		"csrf_token": {csrf},
+		"domain":     {".Web.DE"},
+		"policy":     {"secure"},
+		"params":     {"match=.web.de"},
+	}
+	reqCreate := httptest.NewRequest(http.MethodPost, "/admin/tlspolicies", strings.NewReader(formCreate.Encode()))
+	reqCreate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCreate.AddCookie(adminCookie)
+	recCreate := httptest.NewRecorder()
+	handler.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusSeeOther || recCreate.Header().Get("Location") != "/admin/tlspolicies" {
+		t.Fatalf("POST /admin/tlspolicies = %d -> %q, want 303 -> /admin/tlspolicies", recCreate.Code, recCreate.Header().Get("Location"))
+	}
+
+	var newID int64
+	for _, p := range store.tlsPolicies {
+		if p.Domain == ".web.de" {
+			newID = p.ID
+			if p.Policy != "secure" || p.Params != "match=.web.de" {
+				t.Fatalf("unexpected created TLS policy: %+v", p)
+			}
+		}
+	}
+	if newID == 0 {
+		t.Fatal("expected .web.de TLS policy in store")
+	}
+
+	// 3. Duplicate domain returns 409 Conflict; invalid policy returns 400 Bad Request.
+	reqDup := httptest.NewRequest(http.MethodPost, "/admin/tlspolicies", strings.NewReader(formCreate.Encode()))
+	reqDup.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDup.AddCookie(adminCookie)
+	recDup := httptest.NewRecorder()
+	handler.ServeHTTP(recDup, reqDup)
+	if recDup.Code != http.StatusConflict {
+		t.Fatalf("duplicate POST /admin/tlspolicies status = %d, want 409", recDup.Code)
+	}
+
+	formBadPolicy := url.Values{
+		"csrf_token": {csrf},
+		"domain":     {"example.org"},
+		"policy":     {"bogus"},
+	}
+	reqBad := httptest.NewRequest(http.MethodPost, "/admin/tlspolicies", strings.NewReader(formBadPolicy.Encode()))
+	reqBad.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBad.AddCookie(adminCookie)
+	recBad := httptest.NewRecorder()
+	handler.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid policy POST /admin/tlspolicies status = %d, want 400", recBad.Code)
+	}
+
+	// 4. Edit page pre-fills policy fields, and update persists changes.
+	idStr := strconv.FormatInt(newID, 10)
+	reqEdit := httptest.NewRequest(http.MethodGet, "/admin/tlspolicies?edit="+idStr, nil)
+	reqEdit.AddCookie(adminCookie)
+	recEdit := httptest.NewRecorder()
+	handler.ServeHTTP(recEdit, reqEdit)
+	if recEdit.Code != http.StatusOK || !strings.Contains(recEdit.Body.String(), `value="match=.web.de"`) {
+		t.Fatalf("GET /admin/tlspolicies?edit=%s status=%d, expected prefilled params", idStr, recEdit.Code)
+	}
+
+	formUpdate := url.Values{
+		"csrf_token": {csrf},
+		"domain":     {"web.de"},
+		"policy":     {"dane-only"},
+		"params":     {""},
+	}
+	reqUpd := httptest.NewRequest(http.MethodPost, "/admin/tlspolicies/"+idStr+"/update", strings.NewReader(formUpdate.Encode()))
+	reqUpd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqUpd.AddCookie(adminCookie)
+	recUpd := httptest.NewRecorder()
+	handler.ServeHTTP(recUpd, reqUpd)
+	if recUpd.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/tlspolicies/%s/update status = %d, want 303", idStr, recUpd.Code)
+	}
+	updated, err := store.GetTLSPolicyByID(t.Context(), newID)
+	if err != nil {
+		t.Fatalf("GetTLSPolicyByID(%d) failed: %v", newID, err)
+	}
+	if updated.Domain != "web.de" || updated.Policy != "dane-only" || updated.Params != "" {
+		t.Fatalf("unexpected updated TLS policy: %+v", updated)
+	}
+
+	// 5. Delete TLS policy removes entry.
+	reqDel := httptest.NewRequest(http.MethodPost, "/admin/tlspolicies/"+idStr+"/delete", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqDel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDel.AddCookie(adminCookie)
+	recDel := httptest.NewRecorder()
+	handler.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusSeeOther {
+		t.Fatalf("POST /admin/tlspolicies/%s/delete status = %d, want 303", idStr, recDel.Code)
+	}
+	if _, err := store.GetTLSPolicyByID(t.Context(), newID); err == nil {
+		t.Fatal("expected deleted TLS policy to be absent from store")
+	}
+
+	// 6. Language switcher preserves /admin/tlspolicies path.
+	reqLang := httptest.NewRequest(http.MethodPost, "/lang", strings.NewReader(url.Values{"lang": {"de"}, "next": {"/admin/tlspolicies"}}.Encode()))
+	reqLang.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recLang := httptest.NewRecorder()
+	handler.ServeHTTP(recLang, reqLang)
+	if recLang.Code != http.StatusSeeOther || recLang.Header().Get("Location") != "/admin/tlspolicies" {
+		t.Fatalf("POST /lang from /admin/tlspolicies = %d -> %q, want 303 -> /admin/tlspolicies", recLang.Code, recLang.Header().Get("Location"))
+	}
+}

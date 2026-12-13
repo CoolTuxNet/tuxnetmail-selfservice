@@ -1,0 +1,66 @@
+{{define "layout"}}
+<!DOCTYPE html>
+<html lang="{{.T.Lang}}">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.PageTitle}} — {{.T.AppTitle}}</title>
+  <link rel="icon" type="image/jpeg" href="/static/TuxNet-Mail_logo.png">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="{{if .Account}}/{{else}}/login{{end}}">
+        <img class="brand-logo" src="/static/TuxNet-Mail_logo.png" alt="{{.T.AppTitle}} Logo" width="40" height="40">
+        <span class="brand-text">
+          <strong>{{.T.AppTitle}}</strong>
+          <small>{{.T.AppSubtitle}}</small>
+        </span>
+      </a>
+
+      <div class="topbar-actions">
+        {{if and .Account .Account.Admin}}
+        <nav class="nav-links" aria-label="Navigation">
+          <a href="/" class="nav-link{{if eq .CurrentPath "/"}} nav-link-active{{end}}">{{.T.NavDashboard}}</a>
+          <a href="/admin/accounts" class="nav-link{{if .IsAdminPage}} nav-link-active{{end}}">{{.T.NavAdmin}}</a>
+        </nav>
+        {{end}}
+
+        {{if .Account}}
+        <span class="user-pill" title="{{.T.SignedInAs}} {{.Account.Email}}">{{.Account.Email}}</span>
+        {{end}}
+
+        <form method="post" action="/lang" class="inline-form">
+          <input type="hidden" name="lang" value="{{.T.OtherLang}}">
+          <input type="hidden" name="next" value="{{.CurrentPath}}">
+          <button type="submit" class="btn btn-ghost btn-sm" aria-label="Switch language">{{.T.SwitchLabel}}</button>
+        </form>
+
+        {{if .Account}}
+        <form method="post" action="/logout" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="btn btn-outline btn-sm">{{.T.Logout}}</button>
+        </form>
+        {{end}}
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    {{template "content" .}}
+  </main>
+
+  <footer class="footer">
+    <span>{{.T.FooterNote}}</span>
+    {{if .AppVersion}}
+    <span class="footer-sep" aria-hidden="true">·</span>
+    <span class="footer-version">{{.AppVersion}}</span>
+    {{end}}
+  </footer>
+</body>
+
+</html>
+{{end}}

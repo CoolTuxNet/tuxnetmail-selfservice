@@ -1,0 +1,68 @@
+{{define "content"}}
+<section class="card card-medium">
+  <div class="card-header">
+    <h1>{{.T.TwoFASetupTitle}}</h1>
+    <p class="subtitle">{{.T.TwoFASetupSubtitle}}</p>
+  </div>
+
+  <p class="dest-note twofa-account-note">
+    {{.T.TwoFAAccountLabel}}: <code>{{.TwoFAEmail}}</code>
+  </p>
+
+  {{if .GlobalNotice}}
+  <div class="alert alert-success" role="status">{{.GlobalNotice}}</div>
+  {{end}}
+  {{if .GlobalError}}
+  <div class="alert alert-error" role="alert">{{.GlobalError}}</div>
+  {{end}}
+
+  <div class="twofa-step">
+    <h2>{{.T.TwoFAStep1Title}}</h2>
+    <p class="hint">{{.T.TwoFAStep1Hint}}</p>
+
+    {{if .TwoFAQRDataURI}}
+    <div class="qr-frame">
+      <img class="qr-image" src="{{.TwoFAQRDataURI}}" alt="{{.T.TwoFAQRAlt}}" width="240" height="240">
+    </div>
+    {{end}}
+
+    <div class="secret-box">
+      <span class="secret-label">{{.T.TwoFAManualKeyLabel}}</span>
+      <code class="secret-code">{{.TwoFAManualSecret}}</code>
+      <p class="hint">{{.T.TwoFAManualKeyHint}}</p>
+    </div>
+  </div>
+
+  <div class="twofa-step">
+    <h2>{{.T.TwoFAStep2Title}}</h2>
+    <form method="post" action="/2fa/setup" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <div class="field">
+        <label for="totp_code">{{.T.TwoFACodeLabel}}</label>
+        <input
+          id="totp_code"
+          name="code"
+          type="text"
+          inputmode="numeric"
+          pattern="[0-9\s\-]{6,10}"
+          maxlength="10"
+          placeholder="123456"
+          autocomplete="one-time-code"
+          spellcheck="false"
+          class="code-input"
+          required
+          autofocus>
+        <p class="hint">{{.T.TwoFACodeHint}}</p>
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block">{{.T.TwoFASetupSubmit}}</button>
+    </form>
+  </div>
+
+  <form method="post" action="/logout" class="twofa-cancel-form">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button type="submit" class="btn btn-ghost btn-block">{{.T.TwoFACancelButton}}</button>
+  </form>
+</section>
+{{end}}

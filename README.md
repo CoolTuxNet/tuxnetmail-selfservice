@@ -1,0 +1,173 @@
+# TuxNet-Mail Self-Service Portal
+
+A minimal, security-hardened Go web application packaged as a scratch-based OCI container for **TuxNet-Mail** users backed by a PostgreSQL `vmail` database (following the [Thomas Leister Debian Trixie mailserver architecture](https://thomas-leister.de/mailserver-debian-trixie/) adapted to PostgreSQL).
+
+## Features
+
+- **Email Login & Mandatory Two-Factor Authentication (TOTP 2FA)**:
+  - Users sign in with their full email address (e.g. `alex.meier@example.net`) against `vmail.account`. Disabled accounts and (by default) `sendonly` accounts such as `system_client` are rejected.
+  - Every account is required to complete RFC 6238 TOTP 2FA (6 digits, 30-second window, SHA-1, compatible with Aegis, Bitwarden, FreeOTP, Google Authenticator, Apple Passwords, etc.).
+  - If an account does not have 2FA configured yet (`totp_secret = ''`), the user is automatically redirected to `/2fa/setup` after password login to scan a locally generated QR code (or enter the manual Base32 setup key) and confirm a valid 6-digit code before gaining portal access.
+  - Sessions are cryptographically bound to both the account's password hash fingerprint and its stored TOTP secret fingerprint, with per-IP/account rate limiting, replay protection, and optional AES-256-GCM encryption at rest (`TOTP_ENCRYPTION_KEY`).
+- **Password Change**: Users must enter their current password, a new password, and confirm the new password.
+  - Verifies `{SHA512-CRYPT}`, `{ARGON2ID}`, `{ARGON2I}`, `{BLF-CRYPT}`, and `{SSHA512}` hashes.
+  - Writes Dovecot-compatible `{SHA512-CRYPT}` hashes by default (configurable to `ARGON2ID` or `BLF-CRYPT`).
+  - Automatically invalidates all other active portal sessions when a password is changed.
+- **Create Prefixed Aliases**:
+  - Users choose the target domain from `vmail.domain`.
+  - The user's personal prefix from `vmail.account.prefix` (e.g. `am-`, `cf-`, `lw-`) is displayed statically before the alias input field and strictly enforced server-side.
+  - Inserts new enabled aliases into `vmail.aliases` matching:
+    ```sql
+    INSERT INTO "vmail"."aliases"
+        (source_username, source_domain, destination_username, destination_domain, enabled)
+    VALUES ($1, $2, $3, $4, true);
+    ```
+  - Prevents collisions against existing aliases and mailbox addresses (serialized with a transaction-scoped `pg_advisory_xact_lock` on the full alias address).
+- **View & Manage Prefixed Aliases**:
+  - Displays the signed-in user's aliases from `vmail.aliases` (address and active/inactive status), strictly filtered to aliases starting with the user's configured `vmail.account.prefix`.
+  - Users can deactivate/reactivate (`enabled = false` / `true`) or delete their own prefixed aliases; unprefixed and other users' aliases cannot be modified or deleted.
+- **Admin Section (`/admin`)**:
+  - Strictly restricted to accounts with `admin = TRUE` in the accounts table (verified against PostgreSQL on every request; non-admin accounts receive HTTP `403 Forbidden` and do not see the navigation entry).
+  - Full create, modify, and delete management for:
+    - **Accounts** (`/admin/accounts`): username, domain, Dovecot-hashed password (optional reset on edit), quota, alias prefix, `enabled`, `sendonly`, and `admin` flags, 2FA status visibility, one-click **Reset 2FA** per user (immediately invalidating active sessions and requiring re-enrollment on next sign-in), plus self-lockout and self-delete safeguards.
+    - **Domains** (`/admin/domains`): create, rename, and delete domains, preventing modification or deletion of domains still referenced by accounts or aliases.
+    - **Aliases** (`/admin/aliases`): create, edit, enable/disable, and delete any alias (including unprefixed, fan-out, external-target, and catch-all aliases).
+    - **TLS Policies** (`/admin/tlspolicies`): manage Postfix outbound TLS policies (`none`, `may`, `encrypt`, `dane`, `dane-only`, `fingerprint`, `verify`, `secure`) and optional policy parameters per recipient domain (e.g. `gmx.de` or `.example.org`).
+- **Bilingual UI (German & English)**: Auto-detected from `Accept-Language` with a one-click `DE` / `EN` toggle.
+- **Zero-JavaScript / Strict CSP**: Embedded HTML/CSS assets (`//go:embed`), strict `Content-Security-Policy`, CSRF tokens, signed `HttpOnly` cookies, and per-IP login rate limiting.
+- **Cloud-Native OCI Container**: Multi-stage build producing a static `CGO_ENABLED=0` binary in a `scratch` image running as UID/GID `65532:65532` with `/healthz` and `/readyz` endpoints.
+
+---
+
+## Database Schema Analysis (`vmail`)
+
+Derived from `account.csv`, `aliases.cvs`, and `domain.cvs`:
+
+| Table | Columns | Notes |
+| --- | --- | --- |
+| `vmail.domain` | `id`, `domain` | Managed mail domains (e.g. `example.com`, `example.net`). |
+| `vmail.account` | `id`, `username`, `domain`, `password`, `quota`, `enabled`, `sendonly`, `prefix`, `admin`, `totp_secret` | Credentials stored as Dovecot `{SHA512-CRYPT}$6$...` hashes; `prefix` stores per-user alias prefixes (`am-`, `cf-`, `lw-`, or `""` for `system_client`); `admin` (`BOOLEAN DEFAULT FALSE`) grants access to `/admin`; `totp_secret` (`VARCHAR(255) DEFAULT ''`) stores the user's TOTP secret (empty until 2FA setup is completed). |
+| `vmail.aliases` | `id`, `source_username`, `source_domain`, `destination_username`, `destination_domain`, `enabled` | Routes `source_username@source_domain` to `destination_username@destination_domain`. |
+| `vmail.tlspolicies` | `id`, `domain`, `policy`, `params` | Postfix outbound TLS policies (`none`, `may`, `encrypt`, `dane`, `dane-only`, `fingerprint`, `verify`, `secure`) and optional parameters per recipient domain. |
+
+### Adding the `admin` and `totp_secret` Columns and `tlspolicies` Table to an Existing Database
+
+```sql
+ALTER TABLE vmail.account
+    ADD COLUMN IF NOT EXISTS admin BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(255) NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS vmail.tlspolicies (
+    id     SERIAL PRIMARY KEY,
+    domain VARCHAR(255) NOT NULL UNIQUE,
+    policy VARCHAR(32)  NOT NULL CHECK (policy IN ('none', 'may', 'encrypt', 'dane', 'dane-only', 'fingerprint', 'verify', 'secure')),
+    params VARCHAR(255)
+);
+
+-- Promote an administrator account:
+UPDATE vmail.account
+SET admin = TRUE
+WHERE username = 'alex.meier' AND domain = 'example.net';
+```
+
+### Recommended Least-Privilege PostgreSQL Grants
+
+Create a dedicated PostgreSQL role for this web application rather than reusing a superuser:
+
+```sql
+CREATE ROLE tuxnet_portal WITH LOGIN PASSWORD 'replace-with-strong-password';
+
+GRANT USAGE ON SCHEMA vmail TO tuxnet_portal;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE vmail.account TO tuxnet_portal;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE vmail.domain TO tuxnet_portal;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE vmail.aliases TO tuxnet_portal;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE vmail.tlspolicies TO tuxnet_portal;
+GRANT USAGE, SELECT ON SEQUENCE vmail.account_id_seq, vmail.domain_id_seq, vmail.aliases_id_seq, vmail.tlspolicies_id_seq TO tuxnet_portal;
+```
+
+---
+
+## Configuration (Environment Variables)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `LISTEN_ADDR` | `:8080` | HTTP listen address. |
+| `DATABASE_URL` | *(empty)* | Full PostgreSQL URI (overrides `DB_*` fields when set). |
+| `DB_HOST` | `localhost` | PostgreSQL host (used when `DATABASE_URL` is unset). |
+| `DB_PORT` | `5432` | PostgreSQL port. |
+| `DB_NAME` | `vmail` | PostgreSQL database name. |
+| `DB_USER` | `vmail` | PostgreSQL username. |
+| `DB_PASSWORD` | *(empty)* | PostgreSQL password. |
+| `DB_SSLMODE` | `prefer` | PostgreSQL SSL mode (`disable`, `prefer`, `require`, `verify-ca`, `verify-full`). |
+| `DB_SCHEMA` | `vmail` | PostgreSQL schema name. |
+| `DB_TABLE_ACCOUNT` | `account` | Account table name in `DB_SCHEMA`. |
+| `DB_TABLE_ALIASES` | `aliases` | Aliases table name in `DB_SCHEMA`. |
+| `DB_TABLE_DOMAIN` | `domain` | Domain table name in `DB_SCHEMA`. |
+| `DB_TABLE_TLSPOLICIES` | `tlspolicies` | TLS policy table name in `DB_SCHEMA`. |
+| `PASSWORD_SCHEME` | `SHA512-CRYPT` | Dovecot hash scheme written on password change (`SHA512-CRYPT`, `ARGON2ID`, `BLF-CRYPT`). |
+| `PASSWORD_ROUNDS` | `5000` | Rounds for `SHA512-CRYPT` (`1000`–`999999999`). |
+| `PASSWORD_MIN_LENGTH` | `12` | Minimum character length for new passwords (`8`–`128`). |
+| `SESSION_SECRET` | *(ephemeral)* | **Required in production.** Secret (>= 32 chars or >= 64 hex chars) for signing session/CSRF cookies. Generate with `openssl rand -hex 32`. |
+| `SESSION_TTL` | `8h` | Session lifetime (Go duration). |
+| `COOKIE_SECURE` | `true` | Set `Secure` attribute on cookies. Set to `false` only for local plain-HTTP development. |
+| `TRUST_PROXY_HEADERS` | `true` | Trust `X-Forwarded-For` / `X-Real-IP` for login rate limiting and logging. |
+| `ALLOW_SENDONLY_LOGIN` | `false` | Deny login for accounts with `sendonly = true` unless explicitly enabled. |
+| `REQUIRE_ALIAS_PREFIX` | `true` | Require non-empty `account.prefix` before allowing alias creation. |
+| `TOTP_ISSUER` | `TuxNet-Mail` | Issuer label displayed in TOTP authenticator apps during 2FA setup. |
+| `TOTP_ENCRYPTION_KEY` | *(empty)* | Optional secret (>= 32 chars or >= 64 hex chars) enabling AES-256-GCM encryption at rest (`enc:v1:...`) for `totp_secret` values in PostgreSQL. |
+| `LOGIN_RATE_LIMIT_MAX` | `10` | Max login / 2FA verification attempts per window. |
+| `LOGIN_RATE_LIMIT_WINDOW` | `1m` | Sliding window duration for login rate limiting. |
+| `LOG_FORMAT` | `text` | Log output format (`text` or `json`). |
+| `LOG_LEVEL` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`). |
+
+---
+
+## Building and Running as an OCI Container
+
+### Build the OCI image (Podman or Docker)
+
+```bash
+# Podman
+podman build -t tuxnet-mail:latest .
+
+# Docker
+docker build -f Containerfile -t tuxnet-mail:latest .
+```
+
+### Run the unit test suite inside the container build
+
+```bash
+podman build --target test .
+# or
+docker build -f Containerfile --target test .
+```
+
+### Run locally against a development PostgreSQL instance
+
+```bash
+podman compose -f deploy/compose.yaml up --build
+# or
+docker compose -f deploy/compose.yaml up --build
+```
+
+Then open `http://localhost:8080` and sign in with e.g. `alex.meier@example.net` (admin) or `clara.fischer@example.net` (regular user), password: `DevPassword!2026`.
+
+### Production OCI Run Example
+
+```bash
+podman run -d --name tuxnet-mail \
+  --read-only \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  -p 127.0.0.1:8080:8080 \
+  -e DATABASE_URL="postgres://tuxnet_portal:SECRET@db.internal:5432/vmail?sslmode=verify-full" \
+  -e SESSION_SECRET="$(openssl rand -hex 32)" \
+  -e LOG_FORMAT=json \
+  tuxnet-mail:latest
+```
+
+### Kubernetes Probes & Security Context
+
+- **Liveness probe**: `GET /healthz` (HTTP 200)
+- **Readiness probe**: `GET /readyz` (HTTP 200 when PostgreSQL responds to `PING`, HTTP 503 otherwise)
+- Compatible with Kubernetes `restricted` Pod Security Standard (`runAsNonRoot: true`, `runAsUser: 65532`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`).

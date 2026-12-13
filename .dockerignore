@@ -1,0 +1,9 @@
+.git
+.gitea
+.gitignore
+*.csv
+*.cvs
+*.swp
+gemini-anweisung.md
+deploy/
+README.md

@@ -1,0 +1,34 @@
+{{define "content"}}
+<section class="card card-narrow">
+  <div class="card-header login-header">
+    <img class="login-logo" src="/static/TuxNet-Mail_logo.png" alt="{{.T.AppTitle}} Logo" width="120" height="120">
+    <h1>{{.T.LoginTitle}}</h1>
+    <p class="subtitle">{{.T.LoginSubtitle}}</p>
+  </div>
+
+  {{if .GlobalNotice}}
+  <div class="alert alert-success" role="status">{{.GlobalNotice}}</div>
+  {{end}}
+
+  {{if .GlobalError}}
+  <div class="alert alert-error" role="alert">{{.GlobalError}}</div>
+  {{end}}
+
+  <form method="post" action="/login" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+    <div class="field">
+      <label for="email">{{.T.EmailLabel}}</label>
+      <input id="email" name="email" type="email" value="{{.EmailInput}}" placeholder="{{.T.EmailPlaceholder}}"
+        autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    </div>
+
+    <div class="field">
+      <label for="password">{{.T.PasswordLabel}}</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+    </div>
+
+    <button type="submit" class="btn btn-primary btn-block">{{.T.LoginButton}}</button>
+  </form>
+</section>
+{{end}}

@@ -1,0 +1,575 @@
+{{define "content"}}
+<div class="admin-header">
+  <div>
+    <h1>{{.T.AdminTitle}}</h1>
+    <p class="subtitle">{{.T.AdminSubtitle}}</p>
+  </div>
+  <nav class="admin-tabs" aria-label="{{.T.AdminTitle}}">
+    <a href="/admin/accounts" class="admin-tab{{if eq .AdminTab "accounts"}} admin-tab-active{{end}}">{{.T.AdminTabAccounts}}</a>
+    <a href="/admin/domains" class="admin-tab{{if eq .AdminTab "domains"}} admin-tab-active{{end}}">{{.T.AdminTabDomains}}</a>
+    <a href="/admin/aliases" class="admin-tab{{if eq .AdminTab "aliases"}} admin-tab-active{{end}}">{{.T.AdminTabAliases}}</a>
+    <a href="/admin/tlspolicies" class="admin-tab{{if eq .AdminTab "tlspolicies"}} admin-tab-active{{end}}">{{.T.AdminTabTLSPolicies}}</a>
+  </nav>
+</div>
+
+{{if .GlobalNotice}}
+<div class="alert alert-success" role="status">{{.GlobalNotice}}</div>
+{{end}}
+{{if .GlobalError}}
+<div class="alert alert-error" role="alert">{{.GlobalError}}</div>
+{{end}}
+
+{{if eq .AdminTab "accounts"}}
+<section class="card{{if .AdminAccountForm.IsEdit}} card-editing{{end}}">
+  <div class="card-header">
+    <h2>{{if .AdminAccountForm.IsEdit}}{{.T.AdminAccountEditTitle}}{{else}}{{.T.AdminAccountCreateTitle}}{{end}}</h2>
+  </div>
+
+  {{if .AdminFormError}}
+  <div class="alert alert-error" role="alert">{{.AdminFormError}}</div>
+  {{end}}
+
+  {{if and (not .Domains) (not .AdminAccountForm.IsEdit)}}
+  <div class="alert alert-info" role="status">{{.T.AdminAccountNoDomains}}</div>
+  {{else}}
+  <form method="post" action="{{if .AdminAccountForm.IsEdit}}/admin/accounts/{{.AdminAccountForm.ID}}/update{{else}}/admin/accounts{{end}}" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+    <div class="form-grid">
+      <div class="field">
+        <label for="acc_username">{{.T.AdminAccountUsernameLabel}}</label>
+        <input
+          id="acc_username"
+          name="username"
+          type="text"
+          value="{{.AdminAccountForm.Username}}"
+          placeholder="{{.T.AdminAccountUsernamePlaceholder}}"
+          maxlength="64"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          required>
+      </div>
+
+      <div class="field">
+        <label for="acc_domain">{{.T.AdminAccountDomainLabel}}</label>
+        <select id="acc_domain" name="domain" required>
+          {{range .Domains}}
+          <option value="{{.}}"{{if eq . $.AdminAccountForm.Domain}} selected{{end}}>{{.}}</option>
+          {{end}}
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="acc_password">{{if .AdminAccountForm.IsEdit}}{{.T.AdminAccountPasswordEditLabel}}{{else}}{{.T.AdminAccountPasswordLabel}}{{end}}</label>
+        <input
+          id="acc_password"
+          name="password"
+          type="password"
+          autocomplete="new-password"
+          {{if not .AdminAccountForm.IsEdit}}minlength="{{.PasswordMinLength}}" required{{end}}>
+        <p class="hint">{{.AdminPasswordHintText}}</p>
+      </div>
+
+      <div class="field">
+        <label for="acc_confirm_password">{{.T.AdminAccountConfirmPasswordLabel}}</label>
+        <input
+          id="acc_confirm_password"
+          name="confirm_password"
+          type="password"
+          autocomplete="new-password"
+          {{if not .AdminAccountForm.IsEdit}}minlength="{{.PasswordMinLength}}" required{{end}}>
+      </div>
+
+      <div class="field">
+        <label for="acc_quota">{{.T.AdminAccountQuotaLabel}}</label>
+        <input
+          id="acc_quota"
+          name="quota"
+          type="number"
+          min="0"
+          step="1"
+          value="{{.AdminAccountForm.Quota}}"
+          required>
+        <p class="hint">{{.T.AdminAccountQuotaHint}}</p>
+      </div>
+
+      <div class="field">
+        <label for="acc_prefix">{{.T.AdminAccountPrefixLabel}}</label>
+        <input
+          id="acc_prefix"
+          name="prefix"
+          type="text"
+          value="{{.AdminAccountForm.Prefix}}"
+          placeholder="{{.T.AdminAccountPrefixPlaceholder}}"
+          maxlength="32"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false">
+        <p class="hint">{{.T.AdminAccountPrefixHint}}</p>
+      </div>
+    </div>
+
+    <div class="checkbox-row">
+      <label class="checkbox-label">
+        <input type="checkbox" name="enabled" value="true"{{if .AdminAccountForm.Enabled}} checked{{end}}>
+        <span>{{.T.AdminAccountEnabledLabel}}</span>
+      </label>
+      <label class="checkbox-label">
+        <input type="checkbox" name="sendonly" value="true"{{if .AdminAccountForm.SendOnly}} checked{{end}}>
+        <span>{{.T.AdminAccountSendOnlyLabel}}</span>
+      </label>
+      <label class="checkbox-label">
+        <input type="checkbox" name="admin" value="true"{{if .AdminAccountForm.Admin}} checked{{end}}>
+        <span>{{.T.AdminAccountAdminLabel}}</span>
+      </label>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">{{if .AdminAccountForm.IsEdit}}{{.T.AdminActionSave}}{{else}}{{.T.AdminAccountCreateButton}}{{end}}</button>
+      {{if .AdminAccountForm.IsEdit}}
+      <a href="/admin/accounts" class="btn btn-outline">{{.T.AdminActionCancel}}</a>
+      {{end}}
+    </div>
+  </form>
+  {{end}}
+</section>
+
+<section class="card card-section">
+  <div class="card-header">
+    <h2>{{.T.AdminAccountsTitle}} <span class="count-badge">{{len .AdminAccounts}}</span></h2>
+  </div>
+
+  {{if .AdminListError}}
+  <div class="alert alert-error" role="alert">{{.AdminListError}}</div>
+  {{end}}
+
+  {{if .AdminAccounts}}
+  <div class="table-wrap">
+    <table class="alias-table">
+      <thead>
+        <tr>
+          <th scope="col">{{.T.AdminAccountColEmail}}</th>
+          <th scope="col">{{.T.AdminAccountColQuota}}</th>
+          <th scope="col">{{.T.AdminAccountColPrefix}}</th>
+          <th scope="col">{{.T.AdminAccountColFlags}}</th>
+          <th scope="col" class="col-actions">{{.T.AdminColActions}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .AdminAccounts}}
+        <tr{{if and $.AdminAccountForm.IsEdit (eq .ID $.AdminAccountForm.ID)}} class="row-editing"{{end}}>
+          <td>
+            <code class="alias-address">{{.Email}}</code>
+            {{if eq .ID $.Account.ID}}
+            <span class="status-badge status-info">{{$.T.AdminAccountBadgeSelf}}</span>
+            {{end}}
+          </td>
+          <td class="col-nowrap">{{.Quota}} MB</td>
+          <td class="col-nowrap">
+            {{if .Prefix}}
+            <code class="alias-address">{{.Prefix}}</code>
+            {{else}}
+            <span class="muted">{{$.T.AdminNone}}</span>
+            {{end}}
+          </td>
+          <td>
+            <div class="badge-group">
+              {{if .Enabled}}
+              <span class="status-badge status-enabled">{{$.T.AdminAccountBadgeEnabled}}</span>
+              {{else}}
+              <span class="status-badge status-disabled">{{$.T.AdminAccountBadgeDisabled}}</span>
+              {{end}}
+              {{if .SendOnly}}
+              <span class="status-badge status-warn">{{$.T.AdminAccountBadgeSendOnly}}</span>
+              {{end}}
+              {{if .Admin}}
+              <span class="status-badge status-admin">{{$.T.AdminAccountBadgeAdmin}}</span>
+              {{end}}
+              {{if .TOTPEnabled}}
+              <span class="status-badge status-enabled">{{$.T.AdminAccountBadge2FAOn}}</span>
+              {{else}}
+              <span class="status-badge status-disabled">{{$.T.AdminAccountBadge2FAOff}}</span>
+              {{end}}
+            </div>
+          </td>
+          <td class="col-actions">
+            <div class="row-actions">
+              <a href="/admin/accounts?edit={{.ID}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
+              {{if .TOTPEnabled}}
+              <form method="post" action="/admin/accounts/{{.ID}}/reset-2fa" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-outline btn-sm">{{$.T.AdminActionReset2FA}}</button>
+              </form>
+              {{end}}
+              {{if ne .ID $.Account.ID}}
+              <form method="post" action="/admin/accounts/{{.ID}}/delete" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-danger btn-sm">{{$.T.AdminActionDelete}}</button>
+              </form>
+              {{end}}
+            </div>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="empty-state">{{.T.AdminAccountsEmpty}}</p>
+  {{end}}
+</section>
+
+{{else if eq .AdminTab "domains"}}
+<section class="card{{if .AdminDomainForm.IsEdit}} card-editing{{end}}">
+  <div class="card-header">
+    <h2>{{if .AdminDomainForm.IsEdit}}{{.T.AdminDomainEditTitle}}{{else}}{{.T.AdminDomainCreateTitle}}{{end}}</h2>
+  </div>
+
+  {{if .AdminFormError}}
+  <div class="alert alert-error" role="alert">{{.AdminFormError}}</div>
+  {{end}}
+
+  <form method="post" action="{{if .AdminDomainForm.IsEdit}}/admin/domains/{{.AdminDomainForm.ID}}/update{{else}}/admin/domains{{end}}" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+    <div class="field">
+      <label for="dom_name">{{.T.AdminDomainLabel}}</label>
+      <input
+        id="dom_name"
+        name="domain"
+        type="text"
+        value="{{.AdminDomainForm.Domain}}"
+        placeholder="{{.T.AdminDomainPlaceholder}}"
+        maxlength="255"
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck="false"
+        required>
+      <p class="hint">{{.T.AdminDomainHint}}</p>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">{{if .AdminDomainForm.IsEdit}}{{.T.AdminActionSave}}{{else}}{{.T.AdminDomainCreateButton}}{{end}}</button>
+      {{if .AdminDomainForm.IsEdit}}
+      <a href="/admin/domains" class="btn btn-outline">{{.T.AdminActionCancel}}</a>
+      {{end}}
+    </div>
+  </form>
+</section>
+
+<section class="card card-section">
+  <div class="card-header">
+    <h2>{{.T.AdminDomainsTitle}} <span class="count-badge">{{len .AdminDomains}}</span></h2>
+  </div>
+
+  {{if .AdminListError}}
+  <div class="alert alert-error" role="alert">{{.AdminListError}}</div>
+  {{end}}
+
+  {{if .AdminDomains}}
+  <div class="table-wrap">
+    <table class="alias-table">
+      <thead>
+        <tr>
+          <th scope="col">{{.T.AdminDomainColName}}</th>
+          <th scope="col" class="col-actions">{{.T.AdminColActions}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .AdminDomains}}
+        <tr{{if and $.AdminDomainForm.IsEdit (eq .ID $.AdminDomainForm.ID)}} class="row-editing"{{end}}>
+          <td><code class="alias-address">{{.Domain}}</code></td>
+          <td class="col-actions">
+            <div class="row-actions">
+              <a href="/admin/domains?edit={{.ID}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
+              <form method="post" action="/admin/domains/{{.ID}}/delete" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-danger btn-sm">{{$.T.AdminActionDelete}}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="empty-state">{{.T.AdminDomainsEmpty}}</p>
+  {{end}}
+</section>
+
+{{else if eq .AdminTab "aliases"}}
+<section class="card{{if .AdminAliasForm.IsEdit}} card-editing{{end}}">
+  <div class="card-header">
+    <h2>{{if .AdminAliasForm.IsEdit}}{{.T.AdminAliasEditTitle}}{{else}}{{.T.AdminAliasCreateTitle}}{{end}}</h2>
+  </div>
+
+  {{if .AdminFormError}}
+  <div class="alert alert-error" role="alert">{{.AdminFormError}}</div>
+  {{end}}
+
+  {{if and (not .Domains) (not .AdminAliasForm.IsEdit)}}
+  <div class="alert alert-info" role="status">{{.T.AdminAliasNoDomains}}</div>
+  {{else}}
+  <form method="post" action="{{if .AdminAliasForm.IsEdit}}/admin/aliases/{{.AdminAliasForm.ID}}/update{{else}}/admin/aliases{{end}}" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+    <div class="form-grid">
+      <div class="field">
+        <label for="alias_source_username">{{.T.AdminAliasSourceLabel}}</label>
+        <div class="email-input-group">
+          <input
+            id="alias_source_username"
+            name="source_username"
+            type="text"
+            value="{{.AdminAliasForm.SourceUsername}}"
+            placeholder="{{.T.AdminAliasSourceUserPlaceholder}}"
+            maxlength="64"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false">
+          <span class="at-addon">@</span>
+          <select id="alias_source_domain" name="source_domain" required>
+            {{range .Domains}}
+            <option value="{{.}}"{{if eq . $.AdminAliasForm.SourceDomain}} selected{{end}}>{{.}}</option>
+            {{end}}
+          </select>
+        </div>
+        <p class="hint">{{.T.AdminAliasSourceHint}}</p>
+      </div>
+
+      <div class="field">
+        <label for="alias_dest_username">{{.T.AdminAliasDestLabel}}</label>
+        <div class="email-input-group">
+          <input
+            id="alias_dest_username"
+            name="destination_username"
+            type="text"
+            value="{{.AdminAliasForm.DestinationUsername}}"
+            placeholder="{{.T.AdminAliasDestUserPlaceholder}}"
+            maxlength="64"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            required>
+          <span class="at-addon">@</span>
+          <input
+            id="alias_dest_domain"
+            name="destination_domain"
+            type="text"
+            list="known-domains"
+            value="{{.AdminAliasForm.DestinationDomain}}"
+            placeholder="{{.T.AdminAliasDestDomainPlaceholder}}"
+            maxlength="255"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            required>
+        </div>
+        <datalist id="known-domains">
+          {{range .Domains}}
+          <option value="{{.}}"></option>
+          {{end}}
+        </datalist>
+        <p class="hint">{{.T.AdminAliasDestHint}}</p>
+      </div>
+    </div>
+
+    <div class="checkbox-row">
+      <label class="checkbox-label">
+        <input type="checkbox" name="enabled" value="true"{{if .AdminAliasForm.Enabled}} checked{{end}}>
+        <span>{{.T.AdminAliasEnabledLabel}}</span>
+      </label>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">{{if .AdminAliasForm.IsEdit}}{{.T.AdminActionSave}}{{else}}{{.T.AdminAliasCreateButton}}{{end}}</button>
+      {{if .AdminAliasForm.IsEdit}}
+      <a href="/admin/aliases" class="btn btn-outline">{{.T.AdminActionCancel}}</a>
+      {{end}}
+    </div>
+  </form>
+  {{end}}
+</section>
+
+<section class="card card-section">
+  <div class="card-header">
+    <h2>{{.T.AdminAliasesTitle}} <span class="count-badge">{{len .AdminAliases}}</span></h2>
+  </div>
+
+  {{if .AdminListError}}
+  <div class="alert alert-error" role="alert">{{.AdminListError}}</div>
+  {{end}}
+
+  {{if .AdminAliases}}
+  <div class="table-wrap">
+    <table class="alias-table">
+      <thead>
+        <tr>
+          <th scope="col">{{.T.AdminAliasColSource}}</th>
+          <th scope="col">{{.T.AdminAliasColDestination}}</th>
+          <th scope="col" class="col-status">{{.T.AdminAliasColStatus}}</th>
+          <th scope="col" class="col-actions">{{.T.AdminColActions}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .AdminAliases}}
+        <tr{{if and $.AdminAliasForm.IsEdit (eq .ID $.AdminAliasForm.ID)}} class="row-editing"{{end}}>
+          <td>
+            <code class="alias-address">{{.SourceEmail}}</code>
+            {{if not .SourceUsername}}
+            <span class="status-badge status-info">{{$.T.AdminAliasBadgeCatchAll}}</span>
+            {{end}}
+          </td>
+          <td><code class="alias-address">{{.DestinationEmail}}</code></td>
+          <td class="col-status">
+            {{if .Enabled}}
+            <span class="status-badge status-enabled">{{$.T.AliasStatusEnabled}}</span>
+            {{else}}
+            <span class="status-badge status-disabled">{{$.T.AliasStatusDisabled}}</span>
+            {{end}}
+          </td>
+          <td class="col-actions">
+            <div class="row-actions">
+              <a href="/admin/aliases?edit={{.ID}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
+              <form method="post" action="/admin/aliases/{{.ID}}/delete" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-danger btn-sm">{{$.T.AdminActionDelete}}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="empty-state">{{.T.AdminAliasesEmpty}}</p>
+  {{end}}
+</section>
+
+{{else if eq .AdminTab "tlspolicies"}}
+<section class="card{{if .AdminTLSPolicyForm.IsEdit}} card-editing{{end}}">
+  <div class="card-header">
+    <h2>{{if .AdminTLSPolicyForm.IsEdit}}{{.T.AdminTLSPolicyEditTitle}}{{else}}{{.T.AdminTLSPolicyCreateTitle}}{{end}}</h2>
+  </div>
+
+  {{if .AdminFormError}}
+  <div class="alert alert-error" role="alert">{{.AdminFormError}}</div>
+  {{end}}
+
+  <form method="post" action="{{if .AdminTLSPolicyForm.IsEdit}}/admin/tlspolicies/{{.AdminTLSPolicyForm.ID}}/update{{else}}/admin/tlspolicies{{end}}" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+    <div class="form-grid">
+      <div class="field">
+        <label for="tls_domain">{{.T.AdminTLSPolicyDomainLabel}}</label>
+        <input
+          id="tls_domain"
+          name="domain"
+          type="text"
+          value="{{.AdminTLSPolicyForm.Domain}}"
+          placeholder="{{.T.AdminTLSPolicyDomainPlaceholder}}"
+          maxlength="255"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          required>
+        <p class="hint">{{.T.AdminTLSPolicyDomainHint}}</p>
+      </div>
+
+      <div class="field">
+        <label for="tls_policy">{{.T.AdminTLSPolicyLevelLabel}}</label>
+        <select id="tls_policy" name="policy" required>
+          {{range .AdminTLSPolicyOptions}}
+          <option value="{{.}}"{{if eq . $.AdminTLSPolicyForm.Policy}} selected{{end}}>{{.}}</option>
+          {{end}}
+        </select>
+        <p class="hint">{{.T.AdminTLSPolicyLevelHint}}</p>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="tls_params">{{.T.AdminTLSPolicyParamsLabel}}</label>
+      <input
+        id="tls_params"
+        name="params"
+        type="text"
+        value="{{.AdminTLSPolicyForm.Params}}"
+        placeholder="{{.T.AdminTLSPolicyParamsPlaceholder}}"
+        maxlength="255"
+        autocomplete="off"
+        spellcheck="false">
+      <p class="hint">{{.T.AdminTLSPolicyParamsHint}}</p>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">{{if .AdminTLSPolicyForm.IsEdit}}{{.T.AdminActionSave}}{{else}}{{.T.AdminTLSPolicyCreateButton}}{{end}}</button>
+      {{if .AdminTLSPolicyForm.IsEdit}}
+      <a href="/admin/tlspolicies" class="btn btn-outline">{{.T.AdminActionCancel}}</a>
+      {{end}}
+    </div>
+  </form>
+</section>
+
+<section class="card card-section">
+  <div class="card-header">
+    <h2>{{.T.AdminTLSPoliciesTitle}} <span class="count-badge">{{len .AdminTLSPolicies}}</span></h2>
+  </div>
+
+  {{if .AdminListError}}
+  <div class="alert alert-error" role="alert">{{.AdminListError}}</div>
+  {{end}}
+
+  {{if .AdminTLSPolicies}}
+  <div class="table-wrap">
+    <table class="alias-table">
+      <thead>
+        <tr>
+          <th scope="col">{{.T.AdminTLSPolicyColDomain}}</th>
+          <th scope="col" class="col-status">{{.T.AdminTLSPolicyColPolicy}}</th>
+          <th scope="col">{{.T.AdminTLSPolicyColParams}}</th>
+          <th scope="col" class="col-actions">{{.T.AdminColActions}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .AdminTLSPolicies}}
+        <tr{{if and $.AdminTLSPolicyForm.IsEdit (eq .ID $.AdminTLSPolicyForm.ID)}} class="row-editing"{{end}}>
+          <td><code class="alias-address">{{.Domain}}</code></td>
+          <td class="col-status">
+            {{if eq .Policy "none"}}
+            <span class="status-badge status-warn">{{.Policy}}</span>
+            {{else if eq .Policy "may"}}
+            <span class="status-badge status-disabled">{{.Policy}}</span>
+            {{else}}
+            <span class="status-badge status-enabled">{{.Policy}}</span>
+            {{end}}
+          </td>
+          <td>
+            {{if .Params}}
+            <code class="alias-address">{{.Params}}</code>
+            {{else}}
+            <span class="muted">{{$.T.AdminNone}}</span>
+            {{end}}
+          </td>
+          <td class="col-actions">
+            <div class="row-actions">
+              <a href="/admin/tlspolicies?edit={{.ID}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
+              <form method="post" action="/admin/tlspolicies/{{.ID}}/delete" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-danger btn-sm">{{$.T.AdminActionDelete}}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="empty-state">{{.T.AdminTLSPoliciesEmpty}}</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}
