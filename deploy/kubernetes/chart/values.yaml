@@ -1,0 +1,573 @@
+# Default values for tuxnet-mail-selfservice Helm chart.
+# This is a YAML-formatted file.
+# Declare variables to be passed into your templates.
+
+# ------------------------------------------------------------------------------
+# Replica and Deployment Strategy
+# ------------------------------------------------------------------------------
+# TuxNet-Mail Self-Service Portal is a stateless Go web application backed by
+# PostgreSQL with signed HttpOnly session cookies.
+# Note: When running more than 1 replica (or enabling autoscaling), you MUST
+# configure a shared SESSION_SECRET so session and CSRF cookies remain valid
+# across all pods.
+replicaCount: 1
+
+strategy:
+  # 'RollingUpdate' enables zero-downtime rollouts for this stateless application.
+  type: RollingUpdate
+  # rollingUpdate:
+  #   maxSurge: 1
+  #   maxUnavailable: 0
+
+# ------------------------------------------------------------------------------
+# Image Configuration
+# ------------------------------------------------------------------------------
+image:
+  # TuxNet-Mail Self-Service Portal OCI container image (scratch-based static Go binary)
+  repository: git.cooltux.net/marko/docker-tuxnetmail-selfservice
+  pullPolicy: IfNotPresent
+  # Overrides the image tag whose default is the chart appVersion.
+  tag: ""
+
+# Image pull secrets for private registries
+imagePullSecrets: []
+
+# Overrides for Helm naming
+nameOverride: ""
+fullnameOverride: ""
+
+# ------------------------------------------------------------------------------
+# Service Account
+# ------------------------------------------------------------------------------
+serviceAccount:
+  # Specifies whether a service account should be created
+  create: true
+  # Annotations to add to the service account
+  annotations: {}
+  # The name of the service account to use.
+  # If not set and create is true, a name is generated using the fullname template
+  name: ""
+  # Whether to automount the Kubernetes API token into the pod.
+  # Disabled by default since TuxNet-Mail Self-Service does not interact with the Kubernetes API.
+  automountServiceAccountToken: false
+
+# ------------------------------------------------------------------------------
+# Pod Networking and Security Configuration
+# ------------------------------------------------------------------------------
+# Enable hostNetwork if required by your cluster networking setup
+hostNetwork: false
+
+# DNS policy when hostNetwork is toggled. Defaults to ClusterFirst (or ClusterFirstWithHostNet when hostNetwork is true).
+dnsPolicy: ""
+
+# Pod security context (applied at pod level).
+# Compatible with the Kubernetes 'restricted' Pod Security Standard.
+# The scratch OCI container runs as UID/GID 65532:65532.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+# Container security context.
+# Compatible with the Kubernetes 'restricted' Pod Security Standard.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  capabilities:
+    drop:
+      - ALL
+
+# Annotations and labels to be added to pods
+podAnnotations: {}
+podLabels: {}
+
+# ------------------------------------------------------------------------------
+# Environment Variables (Managed via ConfigMap)
+# ------------------------------------------------------------------------------
+# All non-empty key-value pairs defined under `env` are loaded into a dedicated
+# Kubernetes ConfigMap and injected into the container via `envFrom.configMapRef`.
+# Changes to these values automatically roll out to the pod via ConfigMap checksum tracking.
+# Sensitive values (DATABASE_URL, DB_PASSWORD, SESSION_SECRET) belong under `secret` below.
+env:
+  # HTTP listen address (must match service.targetPort)
+  LISTEN_ADDR: ":8080"
+
+  # PostgreSQL host (used when DATABASE_URL is unset)
+  DB_HOST: "postgres"
+
+  # PostgreSQL port
+  DB_PORT: "5432"
+
+  # PostgreSQL database name
+  DB_NAME: "vmail"
+
+  # PostgreSQL username
+  DB_USER: "vmail"
+
+  # PostgreSQL SSL mode: disable, prefer, require, verify-ca, verify-full
+  DB_SSLMODE: "prefer"
+
+  # PostgreSQL schema name
+  DB_SCHEMA: "vmail"
+
+  # Account table name in DB_SCHEMA
+  DB_TABLE_ACCOUNT: "accounts"
+
+  # Aliases table name in DB_SCHEMA
+  DB_TABLE_ALIASES: "aliases"
+
+  # Domain table name in DB_SCHEMA
+  DB_TABLE_DOMAIN: "domains"
+
+  # Dovecot hash scheme written on password change: SHA512-CRYPT, ARGON2ID, BLF-CRYPT
+  PASSWORD_SCHEME: "SHA512-CRYPT"
+
+  # Rounds for SHA512-CRYPT (1000-999999999)
+  PASSWORD_ROUNDS: "5000"
+
+  # Minimum character length for new passwords (8-128)
+  PASSWORD_MIN_LENGTH: "12"
+
+  # Issuer label displayed in TOTP authenticator apps during 2FA setup
+  TOTP_ISSUER: "TuxNet-Mail"
+
+  # Session lifetime (Go duration, e.g. "8h")
+  SESSION_TTL: "8h"
+
+  # Set Secure attribute on cookies. Set to "false" ONLY for local plain-HTTP development.
+  COOKIE_SECURE: "true"
+
+  # Trust X-Forwarded-For / X-Real-IP headers for login rate limiting and logging
+  TRUST_PROXY_HEADERS: "true"
+
+  # Deny login for accounts with sendonly = true unless explicitly enabled
+  ALLOW_SENDONLY_LOGIN: "false"
+
+  # Require non-empty account.prefix before allowing alias creation
+  REQUIRE_ALIAS_PREFIX: "true"
+
+  # Max login attempts per IP within LOGIN_RATE_LIMIT_WINDOW
+  LOGIN_RATE_LIMIT_MAX: "10"
+
+  # Sliding window duration for login rate limiting (Go duration, e.g. "1m")
+  LOGIN_RATE_LIMIT_WINDOW: "1m"
+
+  # Log output format: text or json
+  LOG_FORMAT: "text"
+
+  # Log verbosity: debug, info, warn, error
+  LOG_LEVEL: "info"
+
+# Annotations to attach to the generated ConfigMap
+configMapAnnotations: {}
+
+# ------------------------------------------------------------------------------
+# Sensitive Environment Variables (Managed via Secret)
+# ------------------------------------------------------------------------------
+# Credentials and cryptographic secrets are stored in a Kubernetes Secret and
+# injected into the container via `envFrom.secretRef`.
+# Changes to chart-managed secret values automatically roll out to the pod via
+# Secret checksum tracking.
+secret:
+  # Specifies whether a Secret should be created by this chart (ignored if existingSecret is set)
+  create: true
+
+  # Name of an existing Kubernetes Secret containing sensitive environment variables
+  # (e.g. DB_PASSWORD, SESSION_SECRET, and/or DATABASE_URL).
+  # Recommended for production with External Secrets Operator, SealedSecrets, or SOPS.
+  existingSecret: ""
+
+  # Annotations to attach to the generated Secret
+  annotations: {}
+
+  # Sensitive environment variables placed into the chart-managed Secret.
+  # Empty strings are omitted so you can supply individual keys via `extraEnv` instead.
+  data:
+    # Full PostgreSQL URI (overrides DB_* fields when set)
+    # Example: "postgres://vmail:secret@postgres:5432/vmail?sslmode=require"
+    DATABASE_URL: ""
+
+    # PostgreSQL password (used when DATABASE_URL is unset)
+    DB_PASSWORD: ""
+
+    # REQUIRED in production. Secret (>= 32 chars or >= 64 hex chars) for signing
+    # session and CSRF cookies. Generate with: openssl rand -hex 32
+    SESSION_SECRET: ""
+
+# ------------------------------------------------------------------------------
+# Additional Direct Environment Variables (Secrets / Downward API)
+# ------------------------------------------------------------------------------
+# Additional environment variables passed directly to the container (e.g., from Secrets
+# whose key names differ from the expected environment variable names, such as CloudNativePG)
+extraEnv: []
+  # - name: DB_PASSWORD
+  #   valueFrom:
+  #     secretKeyRef:
+  #       name: vmail-postgres-app
+  #       key: password
+  # - name: SESSION_SECRET
+  #   valueFrom:
+  #     secretKeyRef:
+  #       name: tuxnet-mail-session
+  #       key: session-secret
+
+# Additional existing ConfigMaps or Secrets to mount as environment variables
+extraEnvFrom: []
+  # - secretRef:
+  #     name: tuxnet-mail-external-secrets
+  # - configMapRef:
+  #     name: tuxnet-mail-custom-config
+
+# ------------------------------------------------------------------------------
+# Service Configuration
+# ------------------------------------------------------------------------------
+service:
+  # Service type: ClusterIP, NodePort, or LoadBalancer
+  type: ClusterIP
+
+  # HTTP service port (default: 8080)
+  port: 8080
+
+  # Container target HTTP port where the Go HTTP server listens (default: 8080)
+  targetPort: 8080
+
+  # Whether to allocate NodePorts when service.type is LoadBalancer (Kubernetes 1.24+).
+  # Set to false when using direct routing load balancers (e.g., Cilium BGP/L2, MetalLB) that do not require NodePorts.
+  allocateLoadBalancerNodePorts: true
+
+  # Static IP address to request when service.type is LoadBalancer (e.g., for MetalLB or cloud LoadBalancers)
+  loadBalancerIP: ""
+
+  # Optional LoadBalancer class name when service.type is LoadBalancer (e.g., "io.cilium/l2-announcer", "tailscale")
+  loadBalancerClass: ""
+
+  # Optional CIDR ranges allowed to access the LoadBalancer when service.type is LoadBalancer
+  loadBalancerSourceRanges: []
+    # - 192.168.1.0/24
+
+  # Optional external traffic routing policy when service.type is NodePort or LoadBalancer ("Cluster" or "Local")
+  externalTrafficPolicy: ""
+
+  # Specific static NodePorts when service.type is NodePort or LoadBalancer
+  nodePorts:
+    http: ""
+
+  # Annotations to add to the Service
+  annotations: {}
+
+  # Extra ports to expose on the service
+  extraPorts: []
+    # - name: metrics
+    #   port: 9090
+    #   targetPort: 9090
+    #   protocol: TCP
+
+# ------------------------------------------------------------------------------
+# Ingress Configuration
+# ------------------------------------------------------------------------------
+# Note: TuxNet-Mail Self-Service Portal is designed to run behind a reverse proxy,
+# Ingress controller, or Gateway that handles SSL/TLS termination (keep COOKIE_SECURE="true"
+# and TRUST_PROXY_HEADERS="true" in production).
+ingress:
+  # Enable Ingress resource for external web access
+  enabled: false
+
+  # Ingress class name (e.g. "nginx", "traefik")
+  className: ""
+
+  # Ingress annotations (e.g., for cert-manager)
+  annotations: {}
+    # kubernetes.io/ingress.class: nginx
+    # cert-manager.io/cluster-issuer: letsencrypt-prod
+
+  # Host rules
+  hosts:
+    - host: mail-selfservice.local
+      paths:
+        - path: /
+          pathType: Prefix
+
+  # TLS configuration
+  tls: []
+    # - secretName: tuxnet-mail-selfservice-tls
+    #   hosts:
+    #     - mail-selfservice.local
+
+# ------------------------------------------------------------------------------
+# Gateway API Configuration (HTTPRoute & Gateway)
+# ------------------------------------------------------------------------------
+# The Kubernetes Gateway API (gateway.networking.k8s.io) is the modern, expressive
+# successor to Ingress. Enable httpRoute to expose TuxNet-Mail Self-Service Portal
+# using an HTTPRoute resource.
+httpRoute:
+  # Enable HTTPRoute resource instead of or alongside Ingress
+  enabled: false
+
+  # Annotations to attach to the HTTPRoute
+  annotations: {}
+
+  # Hostnames that this HTTPRoute will match against (e.g. ["mail.example.com"])
+  hostnames: []
+
+  # Gateways to which this HTTPRoute attaches.
+  # If left empty and `gateway.enabled` is true, it automatically attaches to the Gateway created by this chart.
+  parentRefs: []
+    # - name: external-gateway
+    #   namespace: gateway-system
+    #   sectionName: https
+    #   port: 443
+
+  # Custom routing rules. If omitted, a default rule routing all prefix path ('/')
+  # traffic to the TuxNet-Mail Self-Service HTTP service port is automatically generated.
+  rules: []
+    # - matches:
+    #     - path:
+    #         type: PathPrefix
+    #         value: /
+    #   backendRefs:
+    #     - group: ''
+    #       kind: Service
+    #       name: "" # defaults to service fullname
+    #       port: 8080 # defaults to service.port
+    #       weight: 1
+    #   filters: []
+
+# Optional Gateway resource to create in combination with the HTTPRoute
+gateway:
+  # Whether to provision a dedicated Gateway object
+  enabled: false
+
+  # Annotations to attach to the Gateway
+  annotations: {}
+
+  # GatewayClass name managing this Gateway (required if gateway.enabled is true).
+  # Common examples: "cilium", "envoy-gateway", "istio", "nginx"
+  gatewayClassName: ""
+
+  # Listeners configured on the Gateway
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+
+  # Optional IP addresses or hostnames requested for the Gateway
+  addresses: []
+    # - type: IPAddress
+    #   value: 192.168.1.100
+
+# ------------------------------------------------------------------------------
+# Network Policy Configuration
+# ------------------------------------------------------------------------------
+# NetworkPolicy controls traffic flow to and from the TuxNet-Mail Self-Service pods.
+# This resource is always created. By default, it allows all ingress and egress traffic.
+# You can customize the ingress and egress rules below to restrict traffic (e.g.
+# allowing ingress only from your Ingress/Gateway controller and egress only to DNS
+# and PostgreSQL on TCP port 5432).
+networkPolicy:
+  # Annotations to attach to the NetworkPolicy
+  annotations: {}
+
+  # List of policy types to apply (defaults to Ingress and Egress)
+  policyTypes:
+    - Ingress
+    - Egress
+
+  # Ingress rules for incoming traffic to TuxNet-Mail Self-Service.
+  # By default, allows all incoming traffic (wildcard rule `{}`).
+  # Example to restrict ingress to the HTTP port from specific namespace/pods:
+  #   - from:
+  #       - namespaceSelector:
+  #           matchLabels:
+  #             kubernetes.io/metadata.name: ingress-nginx
+  #     ports:
+  #       - protocol: TCP
+  #         port: 8080
+  ingress:
+    - {}
+
+  # Egress rules for outgoing traffic from TuxNet-Mail Self-Service.
+  # By default, allows all outgoing traffic (wildcard rule `{}`).
+  # Example to restrict egress to DNS and PostgreSQL (TCP 5432):
+  #   - to:
+  #       - namespaceSelector:
+  #           matchLabels:
+  #             kubernetes.io/metadata.name: kube-system
+  #     ports:
+  #       - protocol: UDP
+  #         port: 53
+  #       - protocol: TCP
+  #         port: 53
+  #   - to:
+  #       - podSelector:
+  #           matchLabels:
+  #             app.kubernetes.io/name: postgresql
+  #     ports:
+  #       - protocol: TCP
+  #         port: 5432
+  egress:
+    - {}
+
+# ------------------------------------------------------------------------------
+# Pod Disruption Budget Configuration
+# ------------------------------------------------------------------------------
+# PodDisruptionBudget (PDB) limits the number of pods that can be voluntarily
+# disrupted (e.g. during node drains, maintenance, or cluster upgrades).
+# Note: minAvailable and maxUnavailable are mutually exclusive.
+podDisruptionBudget:
+  # Enable PodDisruptionBudget resource
+  enabled: false
+
+  # Annotations to attach to the PodDisruptionBudget
+  annotations: {}
+
+  # Minimum number or percentage of pods that must remain available after eviction.
+  # Mutually exclusive with maxUnavailable.
+  # Example: 1 or "50%"
+  minAvailable: ""
+
+  # Maximum number or percentage of pods that can be unavailable after eviction.
+  # Mutually exclusive with minAvailable.
+  # Example: 0 or "10%"
+  maxUnavailable: ""
+
+  # Unhealthy pod eviction policy (Kubernetes 1.27+): IfHealthyBudget or AlwaysAllow
+  unhealthyPodEvictionPolicy: ""
+
+# ------------------------------------------------------------------------------
+# Horizontal Pod Autoscaler (HPA) Configuration
+# ------------------------------------------------------------------------------
+# HorizontalPodAutoscaler automatically scales the number of TuxNet-Mail Self-Service
+# pods based on observed CPU/memory utilization or custom metrics.
+# Note: Ensure a shared SESSION_SECRET is configured before scaling above 1 replica.
+autoscaling:
+  # Enable HorizontalPodAutoscaler resource
+  enabled: false
+
+  # Annotations to attach to the HorizontalPodAutoscaler
+  annotations: {}
+
+  # Minimum number of replicas
+  minReplicas: 1
+
+  # Maximum number of replicas
+  maxReplicas: 5
+
+  # Target CPU utilization percentage across pods (e.g. 80)
+  targetCPUUtilizationPercentage: 80
+
+  # Target Memory utilization percentage across pods (leave empty to disable, e.g. 80)
+  targetMemoryUtilizationPercentage: ""
+
+  # Additional custom or external metrics for autoscaling/v2
+  customMetrics: []
+    # - type: Pods
+    #   pods:
+    #     metric:
+    #       name: http_requests_per_second
+    #     target:
+    #       type: AverageValue
+    #       averageValue: 100m
+
+  # Custom scaling behavior for scaleUp and scaleDown (autoscaling/v2)
+  behavior: {}
+    # scaleDown:
+    #   stabilizationWindowSeconds: 300
+    #   policies:
+    #     - type: Pods
+    #       value: 1
+    #       periodSeconds: 60
+
+# ------------------------------------------------------------------------------
+# Resource Requests and Limits
+# ------------------------------------------------------------------------------
+resources:
+  # Recommended baseline requests and limits for the scratch-based Go portal
+  # (includes headroom for concurrent requests and SHA512-CRYPT/ARGON2ID password hashing)
+  limits:
+    cpu: 250m
+    memory: 128Mi
+  requests:
+    cpu: 25m
+    memory: 32Mi
+
+# ------------------------------------------------------------------------------
+# Health Checks & Probes
+# ------------------------------------------------------------------------------
+# - /healthz: returns HTTP 200 when the HTTP server is alive.
+# - /readyz:  returns HTTP 200 when PostgreSQL responds to PING, HTTP 503 otherwise.
+startupProbe:
+  enabled: true
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 2
+  periodSeconds: 2
+  timeoutSeconds: 3
+  failureThreshold: 15
+
+livenessProbe:
+  enabled: true
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 15
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+readinessProbe:
+  enabled: true
+  httpGet:
+    path: /readyz
+    port: http
+  initialDelaySeconds: 3
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+# ------------------------------------------------------------------------------
+# Custom Volumes & Configuration Mounts
+# ------------------------------------------------------------------------------
+# Extra volumes to mount into the pod (e.g., a custom CA certificate bundle for
+# PostgreSQL TLS verification when DB_SSLMODE is "verify-ca" or "verify-full").
+extraVolumes: []
+  # - name: postgres-ca
+  #   secret:
+  #     secretName: vmail-postgres-ca
+
+# Extra volume mounts inside the container
+extraVolumeMounts: []
+  # - name: postgres-ca
+  #   mountPath: /etc/ssl/certs/postgres-ca.crt
+  #   subPath: ca.crt
+  #   readOnly: true
+
+# ------------------------------------------------------------------------------
+# Pod Scheduling & Node Placement
+# ------------------------------------------------------------------------------
+# Node selector for pod assignment
+nodeSelector: {}
+
+# Tolerations for pod assignment
+tolerations: []
+
+# Affinity rules for pod assignment
+affinity: {}
+
+# ------------------------------------------------------------------------------
+# Additional Containers & Init Containers
+# ------------------------------------------------------------------------------
+# Init containers to run before TuxNet-Mail Self-Service starts
+initContainers: []
+
+# Sidecar containers running alongside TuxNet-Mail Self-Service
+extraContainers: []
