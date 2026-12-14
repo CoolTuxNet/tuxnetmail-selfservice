@@ -14,9 +14,7 @@ services:
       retries: 10
 
   tuxnet-mail:
-    build:
-      context: ..
-      dockerfile: Containerfile
+    image: git.cooltux.net/marko/tuxnetmail-selfservice:0.10.0
     depends_on:
       postgres:
         condition: service_healthy
