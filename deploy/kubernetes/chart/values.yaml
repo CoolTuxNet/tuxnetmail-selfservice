@@ -24,7 +24,7 @@ strategy:
 # ------------------------------------------------------------------------------
 image:
   # TuxNet-Mail Self-Service Portal OCI container image (scratch-based static Go binary)
-  repository: git.cooltux.net/marko/docker-tuxnetmail-selfservice
+  repository: git.cooltux.net/marko/tuxnetmail-selfservice
   pullPolicy: IfNotPresent
   # Overrides the image tag whose default is the chart appVersion.
   tag: ""

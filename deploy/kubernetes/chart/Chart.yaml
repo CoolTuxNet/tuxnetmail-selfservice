@@ -15,9 +15,9 @@ keywords:
   - dovecot
   - postfix
   - go
-home: https://git.cooltux.net/marko/docker-tuxnetmail-selfservice
+home: https://git.cooltux.net/marko/tuxnetmail-selfservice
 sources:
-  - https://git.cooltux.net/marko/docker-tuxnetmail-selfservice
+  - https://git.cooltux.net/marko/tuxnetmail-selfservice
   - https://git.cooltux.net/marko/HelmChartSammlung
 maintainers:
   - name: Marko Oldenburg
