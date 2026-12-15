@@ -14,7 +14,7 @@ services:
       retries: 10
 
   tuxnet-mail:
-    image: git.cooltux.net/marko/tuxnetmail-selfservice:0.14.0
+    image: git.cooltux.net/marko/tuxnetmail-selfservice:0.15.0
     depends_on:
       postgres:
         condition: service_healthy

@@ -129,9 +129,10 @@ type Messages struct {
 	AdminSubtitleWithTLS string
 	AdminTabAccounts     string
 	AdminTabDomains     string
-	AdminTabAliases     string
-	AdminTabTLSPolicies string
-	AdminActionEdit   string
+	AdminTabAliases      string
+	AdminTabTLSPolicies  string
+	AdminTabBackup       string
+	AdminActionEdit      string
 	AdminActionDelete string
 	AdminActionSave   string
 	AdminActionCancel string
@@ -259,8 +260,38 @@ type Messages struct {
 	ErrAdminTLSPolicyNotFound      string
 	ErrAdminTLSPoliciesUnavailable string
 	SuccessAdminTLSPolicyCreated   string
-	SuccessAdminTLSPolicyUpdated  string
-	SuccessAdminTLSPolicyDeleted  string
+	SuccessAdminTLSPolicyUpdated   string
+	SuccessAdminTLSPolicyDeleted   string
+
+	// Admin - Backup & Restore
+	AdminBackupCreateTitle           string
+	AdminBackupCreateSubtitle        string
+	AdminBackupPassphraseLabel       string
+	AdminBackupPassphraseConfirm     string
+	AdminBackupPassphraseHint        string
+	AdminBackupDownloadButton        string
+	AdminRestoreTitle                string
+	AdminRestoreSubtitle             string
+	AdminRestoreWarning              string
+	AdminRestoreFileLabel            string
+	AdminRestoreFileHint             string
+	AdminRestorePassphraseLabel      string
+	AdminRestoreConfirmLabel         string
+	AdminRestoreSubmitButton         string
+	ErrAdminBackupPassphraseEmpty    string
+	ErrAdminBackupPassphraseMismatch string
+	ErrAdminBackupPassphraseTooShort string
+	ErrAdminBackupPassphraseTooLong  string
+	ErrAdminRestoreConfirmRequired   string
+	ErrAdminRestoreFileMissing       string
+	ErrAdminRestoreFileTooLarge      string
+	ErrAdminRestorePassphraseEmpty   string
+	ErrAdminRestoreInvalidFile       string
+	ErrAdminRestoreDecryptFailed     string
+	ErrAdminRestoreInvalidPayload    string
+	ErrAdminBackupDBNotFound         string
+	SuccessAdminBackupRestored       string
+	SuccessAdminBackupRestoredTLS    string
 }
 
 var catalogs = map[string]Messages{
@@ -375,9 +406,10 @@ var catalogs = map[string]Messages{
 		AdminSubtitleWithTLS: "Verwalte Konten, Domains, Aliase und TLS-Policies in der Mailserver-Datenbank.",
 		AdminTabAccounts:     "Konten",
 		AdminTabDomains:     "Domains",
-		AdminTabAliases:     "Aliase",
-		AdminTabTLSPolicies: "TLS-Policies",
-		AdminActionEdit:   "Bearbeiten",
+		AdminTabAliases:      "Aliase",
+		AdminTabTLSPolicies:  "TLS-Policies",
+		AdminTabBackup:       "Backup & Restore",
+		AdminActionEdit:      "Bearbeiten",
 		AdminActionDelete: "Löschen",
 		AdminActionSave:   "Änderungen speichern",
 		AdminActionCancel: "Abbrechen",
@@ -503,6 +535,35 @@ var catalogs = map[string]Messages{
 		SuccessAdminTLSPolicyCreated:    "Die TLS-Policy für %s (%s) wurde erfolgreich angelegt.",
 		SuccessAdminTLSPolicyUpdated:    "Die TLS-Policy für %s (%s) wurde erfolgreich aktualisiert.",
 		SuccessAdminTLSPolicyDeleted:    "Die TLS-Policy für %s wurde gelöscht.",
+
+		AdminBackupCreateTitle:           "Verschlüsseltes Backup erstellen",
+		AdminBackupCreateSubtitle:        "Exportiert alle Tabellen (Domains, Konten inkl. Passwörtern & 2FA, Aliase sowie optional TLS-Policies) als AES-256-GCM-verschlüsselte Datei zum Download.",
+		AdminBackupPassphraseLabel:       "Verschlüsselungs-Passphrase",
+		AdminBackupPassphraseConfirm:     "Passphrase bestätigen",
+		AdminBackupPassphraseHint:        "Mindestens %d Zeichen. Bewahre diese Passphrase sicher auf — für eine spätere Wiederherstellung wird exakt dieselbe Passphrase benötigt.",
+		AdminBackupDownloadButton:        "Verschlüsseltes Backup herunterladen",
+		AdminRestoreTitle:                "Backup wiederherstellen",
+		AdminRestoreSubtitle:             "Stellt alle Tabellen samt Inhalten aus einer verschlüsselten .tmbak-Backup-Datei in die bestehende Datenbank wieder her.",
+		AdminRestoreWarning:              "Achtung: Die Wiederherstellung ersetzt alle vorhandenen Inhalte in den Mailserver-Tabellen. Die Datenbank selbst muss bereits in PostgreSQL existieren und wird nicht automatisch angelegt. Ändert sich dabei das Passwort oder 2FA deines Kontos, ist danach eine erneute Anmeldung erforderlich.",
+		AdminRestoreFileLabel:            "Verschlüsselte Backup-Datei (.tmbak)",
+		AdminRestoreFileHint:             "Maximal 16 MB.",
+		AdminRestorePassphraseLabel:      "Entschlüsselungs-Passphrase",
+		AdminRestoreConfirmLabel:         "Ich bestätige, dass alle bestehenden Tabelleninhalte durch das Backup ersetzt werden.",
+		AdminRestoreSubmitButton:         "Backup wiederherstellen",
+		ErrAdminBackupPassphraseEmpty:    "Bitte gib eine Passphrase und deren Bestätigung ein.",
+		ErrAdminBackupPassphraseMismatch: "Die eingegebenen Passphrasen stimmen nicht überein.",
+		ErrAdminBackupPassphraseTooShort: "Die Passphrase muss mindestens %d Zeichen lang sein.",
+		ErrAdminBackupPassphraseTooLong:  "Die Passphrase ist zu lang.",
+		ErrAdminRestoreConfirmRequired:   "Bitte bestätige die Checkbox, bevor du die Wiederherstellung startest.",
+		ErrAdminRestoreFileMissing:       "Bitte wähle eine verschlüsselte Backup-Datei (.tmbak) aus.",
+		ErrAdminRestoreFileTooLarge:      "Die hochgeladene Backup-Datei ist zu groß (maximal 16 MB).",
+		ErrAdminRestorePassphraseEmpty:   "Bitte gib die Passphrase zum Entschlüsseln des Backups ein.",
+		ErrAdminRestoreInvalidFile:       "Ungültige oder nicht unterstützte Backup-Datei.",
+		ErrAdminRestoreDecryptFailed:     "Entschlüsselung fehlgeschlagen. Bitte prüfe die Passphrase und die Integrität der Backup-Datei.",
+		ErrAdminRestoreInvalidPayload:    "Die entschlüsselten Backup-Daten sind beschädigt oder ungültig.",
+		ErrAdminBackupDBNotFound:         "Die konfigurierte Datenbank existiert nicht. Bitte lege die Datenbank zuerst in PostgreSQL an — das System legt die Datenbank nicht automatisch an.",
+		SuccessAdminBackupRestored:       "Das Backup wurde erfolgreich wiederhergestellt (%d Domains, %d Konten, %d Aliase).",
+		SuccessAdminBackupRestoredTLS:    "Das Backup wurde erfolgreich wiederhergestellt (%d Domains, %d Konten, %d Aliase, %d TLS-Policies).",
 	},
 	LangEN: {
 		Lang:        LangEN,
@@ -615,9 +676,10 @@ var catalogs = map[string]Messages{
 		AdminSubtitleWithTLS: "Manage accounts, domains, aliases, and TLS policies in the mailserver database.",
 		AdminTabAccounts:     "Accounts",
 		AdminTabDomains:     "Domains",
-		AdminTabAliases:     "Aliases",
-		AdminTabTLSPolicies: "TLS Policies",
-		AdminActionEdit:   "Edit",
+		AdminTabAliases:      "Aliases",
+		AdminTabTLSPolicies:  "TLS Policies",
+		AdminTabBackup:       "Backup & Restore",
+		AdminActionEdit:      "Edit",
 		AdminActionDelete: "Delete",
 		AdminActionSave:   "Save changes",
 		AdminActionCancel: "Cancel",
@@ -743,6 +805,35 @@ var catalogs = map[string]Messages{
 		SuccessAdminTLSPolicyCreated:    "TLS policy for %s (%s) has been created.",
 		SuccessAdminTLSPolicyUpdated:    "TLS policy for %s (%s) has been updated.",
 		SuccessAdminTLSPolicyDeleted:    "TLS policy for %s has been deleted.",
+
+		AdminBackupCreateTitle:           "Create encrypted backup",
+		AdminBackupCreateSubtitle:        "Exports all tables (domains, accounts including passwords & 2FA, aliases, and optional TLS policies) as an AES-256-GCM encrypted file for download.",
+		AdminBackupPassphraseLabel:       "Encryption passphrase",
+		AdminBackupPassphraseConfirm:     "Confirm passphrase",
+		AdminBackupPassphraseHint:        "At least %d characters. Keep this passphrase safe — the exact same passphrase is required to restore the backup.",
+		AdminBackupDownloadButton:        "Download encrypted backup",
+		AdminRestoreTitle:                "Restore from backup",
+		AdminRestoreSubtitle:             "Restores all tables and their contents from an encrypted .tmbak backup file into the existing database.",
+		AdminRestoreWarning:              "Warning: Restoring replaces all existing data in the mailserver tables. The database itself must already exist in PostgreSQL and will not be created automatically. If your own account's password or 2FA changes during restore, you will be asked to sign in again.",
+		AdminRestoreFileLabel:            "Encrypted backup file (.tmbak)",
+		AdminRestoreFileHint:             "Maximum 16 MB.",
+		AdminRestorePassphraseLabel:      "Decryption passphrase",
+		AdminRestoreConfirmLabel:         "I confirm that all existing table contents will be replaced by this backup.",
+		AdminRestoreSubmitButton:         "Restore backup",
+		ErrAdminBackupPassphraseEmpty:    "Please enter a passphrase and confirm it.",
+		ErrAdminBackupPassphraseMismatch: "The entered passphrases do not match.",
+		ErrAdminBackupPassphraseTooShort: "The passphrase must be at least %d characters long.",
+		ErrAdminBackupPassphraseTooLong:  "The passphrase is too long.",
+		ErrAdminRestoreConfirmRequired:   "Please check the confirmation box before starting a restore.",
+		ErrAdminRestoreFileMissing:       "Please select an encrypted backup file (.tmbak).",
+		ErrAdminRestoreFileTooLarge:      "The uploaded backup file is too large (maximum 16 MB).",
+		ErrAdminRestorePassphraseEmpty:   "Please enter the passphrase to decrypt the backup.",
+		ErrAdminRestoreInvalidFile:       "Invalid or unsupported backup file format.",
+		ErrAdminRestoreDecryptFailed:     "Decryption failed. Please verify the passphrase and integrity of the backup file.",
+		ErrAdminRestoreInvalidPayload:    "The decrypted backup data is corrupted or invalid.",
+		ErrAdminBackupDBNotFound:         "The configured database does not exist. Please create the database in PostgreSQL first — the system does not create the database automatically.",
+		SuccessAdminBackupRestored:       "Backup restored successfully (%d domains, %d accounts, %d aliases).",
+		SuccessAdminBackupRestoredTLS:    "Backup restored successfully (%d domains, %d accounts, %d aliases, %d TLS policies).",
 	},
 }
 

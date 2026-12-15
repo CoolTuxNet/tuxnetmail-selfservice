@@ -40,6 +40,8 @@ var (
 	ErrInvalidTLSPolicy     = errors.New("invalid TLS policy level")
 	ErrInvalidTLSParams     = errors.New("invalid TLS policy parameters")
 	ErrInitialAdminRequired = errors.New("initial admin email and password are required when creating the accounts table")
+	ErrDatabaseNotFound     = errors.New("database does not exist")
+	ErrInvalidBackupData    = errors.New("invalid backup snapshot data")
 )
 
 // DefaultMaxAliases is the default per-user maximum number of self-service aliases.
@@ -62,32 +64,32 @@ var ValidTLSPolicies = []string{
 
 // TLSPolicy mirrors a row in vmail.tlspolicies.
 type TLSPolicy struct {
-	ID     int64
-	Domain string
-	Policy string
-	Params string
+	ID     int64  `json:"id"`
+	Domain string `json:"domain"`
+	Policy string `json:"policy"`
+	Params string `json:"params"`
 }
 
 // Domain mirrors a row in vmail.domain.
 type Domain struct {
-	ID     int64
-	Domain string
+	ID     int64  `json:"id"`
+	Domain string `json:"domain"`
 }
 
 // Account mirrors a row in vmail.account.
 type Account struct {
-	ID          int64
-	Username    string
-	Domain      string
-	Password    string
-	Quota       int
-	Enabled     bool
-	SendOnly    bool
-	Prefix      string
-	MaxAliases  int
-	Admin       bool
-	TOTPSecret  string
-	TOTPEnabled bool
+	ID          int64  `json:"id"`
+	Username    string `json:"username"`
+	Domain      string `json:"domain"`
+	Password    string `json:"password"`
+	Quota       int    `json:"quota"`
+	Enabled     bool   `json:"enabled"`
+	SendOnly    bool   `json:"sendonly"`
+	Prefix      string `json:"prefix"`
+	MaxAliases  int    `json:"max_aliases"`
+	Admin       bool   `json:"admin"`
+	TOTPSecret  string `json:"totp_secret"`
+	TOTPEnabled bool   `json:"-"`
 }
 
 // Email returns the canonical email address (username@domain).
@@ -97,12 +99,12 @@ func (a Account) Email() string {
 
 // Alias mirrors a row in vmail.aliases.
 type Alias struct {
-	ID                  int64
-	SourceUsername      string
-	SourceDomain        string
-	DestinationUsername string
-	DestinationDomain   string
-	Enabled             bool
+	ID                  int64  `json:"id"`
+	SourceUsername      string `json:"source_username"`
+	SourceDomain        string `json:"source_domain"`
+	DestinationUsername string `json:"destination_username"`
+	DestinationDomain   string `json:"destination_domain"`
+	Enabled             bool   `json:"enabled"`
 }
 
 // SourceEmail returns the full alias email address (source_username@source_domain).
@@ -163,6 +165,9 @@ type Store interface {
 	CreateTLSPolicy(ctx context.Context, p TLSPolicy) (*TLSPolicy, error)
 	UpdateTLSPolicy(ctx context.Context, p TLSPolicy) (*TLSPolicy, error)
 	DeleteTLSPolicy(ctx context.Context, id int64) (*TLSPolicy, error)
+
+	ExportBackup(ctx context.Context) (*BackupSnapshot, error)
+	RestoreBackup(ctx context.Context, snap *BackupSnapshot) error
 }
 
 // Repository implements Store backed by PostgreSQL via pgxpool.
@@ -201,6 +206,9 @@ func NewRepository(ctx context.Context, connString string, tables TableNames) (*
 	defer cancel()
 	if err := pool.Ping(pingCtx); err != nil {
 		pool.Close()
+		if isDatabaseNotFoundErr(err) {
+			return nil, fmt.Errorf("%w: %v", ErrDatabaseNotFound, err)
+		}
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
 
@@ -579,6 +587,9 @@ func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain str
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrAccountNotFound
 		}
+		if isDatabaseNotFoundErr(err) {
+			return nil, fmt.Errorf("%w: %v", ErrDatabaseNotFound, err)
+		}
 		return nil, fmt.Errorf("query account by email: %w", err)
 	}
 	acc.MaxAliases = r.resolveMaxAliases(maxAliases)
@@ -614,6 +625,9 @@ func (r *Repository) GetAccountByID(ctx context.Context, id int64, username, dom
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrAccountNotFound
+		}
+		if isDatabaseNotFoundErr(err) {
+			return nil, fmt.Errorf("%w: %v", ErrDatabaseNotFound, err)
 		}
 		return nil, fmt.Errorf("query account by id: %w", err)
 	}

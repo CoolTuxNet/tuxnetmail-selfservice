@@ -11,6 +11,7 @@
     {{if .AdminTLSPoliciesAvailable}}
     <a href="/admin/tlspolicies" class="admin-tab{{if eq .AdminTab "tlspolicies"}} admin-tab-active{{end}}">{{.T.AdminTabTLSPolicies}}</a>
     {{end}}
+    <a href="/admin/backup" class="admin-tab{{if eq .AdminTab "backup"}} admin-tab-active{{end}}">{{.T.AdminTabBackup}}</a>
   </nav>
 </div>
 
@@ -589,5 +590,93 @@
   <p class="empty-state">{{.T.AdminTLSPoliciesEmpty}}</p>
   {{end}}
 </section>
+
+{{else if eq .AdminTab "backup"}}
+<div class="grid-two">
+  <section class="card">
+    <div class="card-header">
+      <h2>{{.T.AdminBackupCreateTitle}}</h2>
+      <p class="subtitle">{{.T.AdminBackupCreateSubtitle}}</p>
+    </div>
+
+    {{if .AdminBackupError}}
+    <div class="alert alert-error" role="alert">{{.AdminBackupError}}</div>
+    {{end}}
+
+    <form method="post" action="/admin/backup/export" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <div class="field">
+        <label for="backup_passphrase">{{.T.AdminBackupPassphraseLabel}}</label>
+        <input
+          id="backup_passphrase"
+          name="passphrase"
+          type="password"
+          autocomplete="new-password"
+          minlength="{{.AdminBackupPassphraseMinLen}}"
+          required>
+      </div>
+
+      <div class="field">
+        <label for="backup_confirm_passphrase">{{.T.AdminBackupPassphraseConfirm}}</label>
+        <input
+          id="backup_confirm_passphrase"
+          name="confirm_passphrase"
+          type="password"
+          autocomplete="new-password"
+          minlength="{{.AdminBackupPassphraseMinLen}}"
+          required>
+        <p class="hint">{{.AdminBackupPassphraseHintText}}</p>
+      </div>
+
+      <button type="submit" class="btn btn-primary">{{.T.AdminBackupDownloadButton}}</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2>{{.T.AdminRestoreTitle}}</h2>
+      <p class="subtitle">{{.T.AdminRestoreSubtitle}}</p>
+    </div>
+
+    <div class="alert alert-warn" role="status">{{.T.AdminRestoreWarning}}</div>
+
+    {{if .AdminRestoreError}}
+    <div class="alert alert-error" role="alert">{{.AdminRestoreError}}</div>
+    {{end}}
+
+    <form method="post" action="/admin/backup/restore" enctype="multipart/form-data" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <div class="field">
+        <label for="restore_file">{{.T.AdminRestoreFileLabel}}</label>
+        <input
+          id="restore_file"
+          name="backup_file"
+          type="file"
+          accept=".tmbak,application/octet-stream"
+          required>
+        <p class="hint">{{.T.AdminRestoreFileHint}}</p>
+      </div>
+
+      <div class="field">
+        <label for="restore_passphrase">{{.T.AdminRestorePassphraseLabel}}</label>
+        <input
+          id="restore_passphrase"
+          name="passphrase"
+          type="password"
+          autocomplete="current-password"
+          required>
+      </div>
+
+      <label class="checkbox-label">
+        <input type="checkbox" name="confirm_restore" value="true" required>
+        <span>{{.T.AdminRestoreConfirmLabel}}</span>
+      </label>
+
+      <button type="submit" class="btn btn-danger">{{.T.AdminRestoreSubmitButton}}</button>
+    </form>
+  </section>
+</div>
 {{end}}
 {{end}}

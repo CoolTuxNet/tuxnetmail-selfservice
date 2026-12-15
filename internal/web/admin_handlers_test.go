@@ -1,6 +1,8 @@
 package web
 
 import (
+	"bytes"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -156,7 +158,7 @@ func TestAdminAccessControl(t *testing.T) {
 	handler := srv.Handler()
 
 	// 1. Unauthenticated access redirects to /login.
-	for _, path := range []string{"/admin", "/admin/", "/admin/accounts", "/admin/domains", "/admin/aliases", "/admin/tlspolicies"} {
+	for _, path := range []string{"/admin", "/admin/", "/admin/accounts", "/admin/domains", "/admin/aliases", "/admin/tlspolicies", "/admin/backup"} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
@@ -175,7 +177,7 @@ func TestAdminAccessControl(t *testing.T) {
 		t.Fatal("non-admin user should not see Admin navigation link on dashboard")
 	}
 
-	for _, path := range []string{"/admin", "/admin/", "/admin/accounts", "/admin/domains", "/admin/aliases", "/admin/tlspolicies"} {
+	for _, path := range []string{"/admin", "/admin/", "/admin/accounts", "/admin/domains", "/admin/aliases", "/admin/tlspolicies", "/admin/backup"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.AddCookie(userCookie)
 		rec := httptest.NewRecorder()
@@ -199,6 +201,8 @@ func TestAdminAccessControl(t *testing.T) {
 		"/admin/tlspolicies",
 		"/admin/tlspolicies/1/update",
 		"/admin/tlspolicies/1/delete",
+		"/admin/backup/export",
+		"/admin/backup/restore",
 	}
 	for _, path := range postRoutes {
 		form := url.Values{"csrf_token": {userCSRF}, "domain": {"evil.example"}, "policy": {"none"}}
@@ -1093,4 +1097,192 @@ func TestAdminAlphabeticalOrdering(t *testing.T) {
 		`>gmx.de<`,
 		`>web.de<`,
 	})
+}
+
+func buildRestoreMultipartRequest(t *testing.T, csrf, passphrase, confirm string, fileBytes []byte, cookie *http.Cookie) *http.Request {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if err := mw.WriteField("csrf_token", csrf); err != nil {
+		t.Fatalf("write csrf field: %v", err)
+	}
+	if err := mw.WriteField("passphrase", passphrase); err != nil {
+		t.Fatalf("write passphrase field: %v", err)
+	}
+	if confirm != "" {
+		if err := mw.WriteField("confirm_restore", confirm); err != nil {
+			t.Fatalf("write confirm field: %v", err)
+		}
+	}
+	if fileBytes != nil {
+		fw, err := mw.CreateFormFile("backup_file", "backup.tmbak")
+		if err != nil {
+			t.Fatalf("create form file: %v", err)
+		}
+		if _, err := fw.Write(fileBytes); err != nil {
+			t.Fatalf("write form file: %v", err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/admin/backup/restore", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Accept-Language", "en")
+	req.AddCookie(cookie)
+	return req
+}
+
+func TestAdminBackupAndRestoreEndToEnd(t *testing.T) {
+	store, password := newAdminTestStore(t)
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+	adminCookie, csrf := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
+
+	// 1. GET /admin/backup renders export and restore forms.
+	reqPage := httptest.NewRequest(http.MethodGet, "/admin/backup", nil)
+	reqPage.Header.Set("Accept-Language", "en")
+	reqPage.AddCookie(adminCookie)
+	recPage := httptest.NewRecorder()
+	handler.ServeHTTP(recPage, reqPage)
+	if recPage.Code != http.StatusOK {
+		t.Fatalf("GET /admin/backup status = %d, want 200", recPage.Code)
+	}
+	pageBody := recPage.Body.String()
+	if !strings.Contains(pageBody, `action="/admin/backup/export"`) || !strings.Contains(pageBody, `action="/admin/backup/restore"`) {
+		t.Fatal("expected export and restore forms on /admin/backup")
+	}
+
+	// 2. Export passphrase validations (empty, mismatch, too short).
+	for _, tc := range []struct {
+		p1, p2 string
+	}{
+		{"", ""},
+		{"BackupPass!2026", "DifferentPass!2026"},
+		{"short", "short"},
+	} {
+		form := url.Values{
+			"csrf_token":         {csrf},
+			"passphrase":         {tc.p1},
+			"confirm_passphrase": {tc.p2},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/admin/backup/export", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(adminCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /admin/backup/export (%q/%q) status = %d, want 400", tc.p1, tc.p2, rec.Code)
+		}
+	}
+
+	// 3. Valid export downloads an encrypted .tmbak file.
+	const backupPass = "MyBackupSecret!2026"
+	formExport := url.Values{
+		"csrf_token":         {csrf},
+		"passphrase":         {backupPass},
+		"confirm_passphrase": {backupPass},
+	}
+	reqExp := httptest.NewRequest(http.MethodPost, "/admin/backup/export", strings.NewReader(formExport.Encode()))
+	reqExp.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqExp.AddCookie(adminCookie)
+	recExp := httptest.NewRecorder()
+	handler.ServeHTTP(recExp, reqExp)
+	if recExp.Code != http.StatusOK {
+		t.Fatalf("POST /admin/backup/export status = %d, want 200", recExp.Code)
+	}
+	if ct := recExp.Header().Get("Content-Type"); ct != "application/octet-stream" {
+		t.Fatalf("Content-Type = %q, want application/octet-stream", ct)
+	}
+	if cd := recExp.Header().Get("Content-Disposition"); !strings.Contains(cd, ".tmbak") {
+		t.Fatalf("Content-Disposition = %q, expected .tmbak attachment", cd)
+	}
+	encryptedBackup := append([]byte(nil), recExp.Body.Bytes()...)
+	if len(encryptedBackup) == 0 {
+		t.Fatal("expected non-empty encrypted backup download")
+	}
+	if bytes.Contains(encryptedBackup, []byte("clara.fischer")) || bytes.Contains(encryptedBackup, []byte(testUserTOTPSecret)) {
+		t.Fatal("encrypted backup download must not contain plaintext user data or TOTP secrets")
+	}
+
+	// Capture original Clara password hash before mutating store.
+	origClaraHash := store.accounts["clara.fischer@example.net"].Password
+
+	// 4. Mutate all tables so DB diverges completely from the backup.
+	delete(store.accounts, "clara.fischer@example.net")
+	store.aliases = nil
+	store.tlsPolicies = nil
+	store.domainRecords = []db.Domain{{ID: 2, Domain: "example.net"}, {ID: 99, Domain: "temporary.org"}}
+	store.syncDomainStrings()
+
+	// 5. Restore validation failures must not mutate DB.
+	recNoConfirm := httptest.NewRecorder()
+	handler.ServeHTTP(recNoConfirm, buildRestoreMultipartRequest(t, csrf, backupPass, "", encryptedBackup, adminCookie))
+	if recNoConfirm.Code != http.StatusBadRequest {
+		t.Fatalf("restore without confirmation status = %d, want 400", recNoConfirm.Code)
+	}
+
+	recWrongPass := httptest.NewRecorder()
+	handler.ServeHTTP(recWrongPass, buildRestoreMultipartRequest(t, csrf, "WrongPass!2026", "true", encryptedBackup, adminCookie))
+	if recWrongPass.Code != http.StatusBadRequest || !strings.Contains(recWrongPass.Body.String(), "Decryption failed") {
+		t.Fatalf("restore with wrong passphrase status = %d, want 400 with Decryption failed", recWrongPass.Code)
+	}
+
+	recBadFile := httptest.NewRecorder()
+	handler.ServeHTTP(recBadFile, buildRestoreMultipartRequest(t, csrf, backupPass, "true", []byte("corrupted garbage"), adminCookie))
+	if recBadFile.Code != http.StatusBadRequest {
+		t.Fatalf("restore with bad file status = %d, want 400", recBadFile.Code)
+	}
+
+	recBadCSRF := httptest.NewRecorder()
+	handler.ServeHTTP(recBadCSRF, buildRestoreMultipartRequest(t, "invalid-csrf", backupPass, "true", encryptedBackup, adminCookie))
+	if recBadCSRF.Code != http.StatusForbidden {
+		t.Fatalf("restore with bad CSRF status = %d, want 403", recBadCSRF.Code)
+	}
+
+	// 6. Missing database returns 503 with clear error (never creates DB).
+	store.dbNotFound = true
+	recMissingDBRestore := httptest.NewRecorder()
+	handler.ServeHTTP(recMissingDBRestore, buildRestoreMultipartRequest(t, csrf, backupPass, "true", encryptedBackup, adminCookie))
+	if recMissingDBRestore.Code != http.StatusServiceUnavailable || !strings.Contains(recMissingDBRestore.Body.String(), "database does not exist") {
+		t.Fatalf("restore with missing DB status = %d, want 503 with missing database message", recMissingDBRestore.Code)
+	}
+	reqExpMissingDB := httptest.NewRequest(http.MethodPost, "/admin/backup/export", strings.NewReader(formExport.Encode()))
+	reqExpMissingDB.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqExpMissingDB.Header.Set("Accept-Language", "en")
+	reqExpMissingDB.AddCookie(adminCookie)
+	recExpMissingDB := httptest.NewRecorder()
+	handler.ServeHTTP(recExpMissingDB, reqExpMissingDB)
+	if recExpMissingDB.Code != http.StatusServiceUnavailable || !strings.Contains(recExpMissingDB.Body.String(), "database does not exist") {
+		t.Fatalf("export with missing DB status = %d, want 503 with missing database message", recExpMissingDB.Code)
+	}
+	store.dbNotFound = false
+
+	// 7. Valid restore with exact same passphrase restores all tables and contents.
+	recRestore := httptest.NewRecorder()
+	handler.ServeHTTP(recRestore, buildRestoreMultipartRequest(t, csrf, backupPass, "true", encryptedBackup, adminCookie))
+	if recRestore.Code != http.StatusSeeOther || recRestore.Header().Get("Location") != "/admin/backup" {
+		t.Fatalf("POST /admin/backup/restore = %d -> %q, want 303 -> /admin/backup", recRestore.Code, recRestore.Header().Get("Location"))
+	}
+
+	if len(store.domainRecords) != 2 || len(store.accounts) != 2 || len(store.aliases) != 2 || len(store.tlsPolicies) != 1 {
+		t.Fatalf("unexpected restored table counts: domains=%d accounts=%d aliases=%d tlspolicies=%d",
+			len(store.domainRecords), len(store.accounts), len(store.aliases), len(store.tlsPolicies))
+	}
+	restoredClara := store.accounts["clara.fischer@example.net"]
+	if restoredClara == nil || restoredClara.Password != origClaraHash || restoredClara.TOTPSecret != testUserTOTPSecret || restoredClara.MaxAliases != 20 {
+		t.Fatalf("Clara account not fully restored: %+v", restoredClara)
+	}
+	if store.tlsPolicies[0].Domain != "gmx.de" || store.tlsPolicies[0].Policy != "encrypt" {
+		t.Fatalf("TLS policy not restored: %+v", store.tlsPolicies[0])
+	}
+
+	// 8. Language switcher preserves /admin/backup.
+	reqLang := httptest.NewRequest(http.MethodPost, "/lang", strings.NewReader(url.Values{"lang": {"de"}, "next": {"/admin/backup"}}.Encode()))
+	reqLang.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recLang := httptest.NewRecorder()
+	handler.ServeHTTP(recLang, reqLang)
+	if recLang.Code != http.StatusSeeOther || recLang.Header().Get("Location") != "/admin/backup" {
+		t.Fatalf("POST /lang from /admin/backup = %d -> %q, want 303 -> /admin/backup", recLang.Code, recLang.Header().Get("Location"))
+	}
 }

@@ -2,9 +2,12 @@ package db
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestParseEmail(t *testing.T) {
@@ -404,6 +407,95 @@ func TestValidateInitialAdminAndSeedSQL(t *testing.T) {
 		if !strings.Contains(accSQL, wantSub) {
 			t.Fatalf("seedInitialAdminSQL missing %q:\n%s", wantSub, accSQL)
 		}
+	}
+}
+
+func TestValidateBackupSnapshotAndDBNotFound(t *testing.T) {
+	validSnap := func() *BackupSnapshot {
+		return &BackupSnapshot{
+			FormatVersion: BackupFormatVersion,
+			Schema:        "vmail",
+			Domains:       []Domain{{ID: 1, Domain: "example.net"}},
+			Accounts: []Account{{
+				ID:         1,
+				Username:   "alex.meier",
+				Domain:     "example.net",
+				Password:   "{SHA512-CRYPT}$6$salt$hash",
+				Quota:      2048,
+				Enabled:    true,
+				Prefix:     "am-",
+				MaxAliases: 20,
+				Admin:      true,
+			}},
+			Aliases: []Alias{{
+				ID:                  1,
+				SourceUsername:      "am-test",
+				SourceDomain:        "example.net",
+				DestinationUsername: "alex.meier",
+				DestinationDomain:   "example.net",
+				Enabled:             true,
+			}},
+			HasTLSPolicies: true,
+			TLSPolicies:    []TLSPolicy{{ID: 1, Domain: "gmx.de", Policy: "encrypt"}},
+		}
+	}
+
+	if err := ValidateBackupSnapshot(validSnap()); err != nil {
+		t.Fatalf("ValidateBackupSnapshot(valid) unexpected error: %v", err)
+	}
+
+	noTLS := validSnap()
+	noTLS.HasTLSPolicies = false
+	noTLS.TLSPolicies = nil
+	if err := ValidateBackupSnapshot(noTLS); err != nil {
+		t.Fatalf("ValidateBackupSnapshot(noTLS) unexpected error: %v", err)
+	}
+
+	badCases := []struct {
+		name   string
+		mutate func(s *BackupSnapshot) *BackupSnapshot
+	}{
+		{"nil", func(_ *BackupSnapshot) *BackupSnapshot { return nil }},
+		{"bad_version", func(s *BackupSnapshot) *BackupSnapshot { s.FormatVersion = 99; return s }},
+		{"dup_domain", func(s *BackupSnapshot) *BackupSnapshot {
+			s.Domains = append(s.Domains, Domain{ID: 2, Domain: "EXAMPLE.NET"})
+			return s
+		}},
+		{"account_missing_domain", func(s *BackupSnapshot) *BackupSnapshot {
+			s.Accounts[0].Domain = "missing.org"
+			return s
+		}},
+		{"account_empty_password", func(s *BackupSnapshot) *BackupSnapshot {
+			s.Accounts[0].Password = ""
+			return s
+		}},
+		{"alias_missing_source_domain", func(s *BackupSnapshot) *BackupSnapshot {
+			s.Aliases[0].SourceDomain = "missing.org"
+			return s
+		}},
+		{"tls_policies_when_disabled", func(s *BackupSnapshot) *BackupSnapshot {
+			s.HasTLSPolicies = false
+			return s
+		}},
+		{"bad_tls_policy_level", func(s *BackupSnapshot) *BackupSnapshot {
+			s.TLSPolicies[0].Policy = "bogus"
+			return s
+		}},
+	}
+	for _, tc := range badCases {
+		if err := ValidateBackupSnapshot(tc.mutate(validSnap())); !errors.Is(err, ErrInvalidBackupData) {
+			t.Fatalf("case %s: err = %v, want ErrInvalidBackupData", tc.name, err)
+		}
+	}
+
+	if !isDatabaseNotFoundErr(ErrDatabaseNotFound) {
+		t.Fatal("expected ErrDatabaseNotFound to match isDatabaseNotFoundErr")
+	}
+	if !isDatabaseNotFoundErr(fmt.Errorf("connect: %w", &pgconn.PgError{Code: "3D000"})) {
+		t.Fatal("expected PG SQLSTATE 3D000 to match isDatabaseNotFoundErr")
+	}
+	if isDatabaseNotFoundErr(&pgconn.PgError{Code: "23505"}) {
+		t.Fatal("did not expect PG SQLSTATE 23505 to match isDatabaseNotFoundErr")
 	}
 }
 

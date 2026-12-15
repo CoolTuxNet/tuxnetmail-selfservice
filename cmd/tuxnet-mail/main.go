@@ -44,7 +44,14 @@ func main() {
 		TLSPolicies: cfg.DBTableTLSPolicies,
 	})
 	if err != nil {
-		logger.Error("database_connect_failed", "error", err)
+		if errors.Is(err, db.ErrDatabaseNotFound) {
+			logger.Error("database_not_found",
+				"error", err,
+				"hint", "the configured PostgreSQL database does not exist and will not be created automatically; create the database first",
+			)
+		} else {
+			logger.Error("database_connect_failed", "error", err)
+		}
 		os.Exit(1)
 	}
 	defer repo.Close()
@@ -109,8 +116,8 @@ func main() {
 		Addr:              cfg.ListenAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}

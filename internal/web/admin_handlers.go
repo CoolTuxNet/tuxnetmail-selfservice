@@ -4,20 +4,33 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"tuxnet-mail/internal/auth"
+	"tuxnet-mail/internal/backup"
 	"tuxnet-mail/internal/db"
 	"tuxnet-mail/internal/i18n"
+	"tuxnet-mail/internal/version"
 )
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request, isPost bool) (*auth.Session, *db.Account, i18n.Messages, bool) {
 	t := i18n.Get(i18n.Detect(r))
-	sess, acc, ok := s.authenticate(w, r)
-	if !ok {
+	sess, acc, authErr := s.authenticateWithErr(w, r)
+	if authErr != nil {
+		if errors.Is(authErr, db.ErrDatabaseNotFound) {
+			s.logger.Error("admin_database_not_found", "method", r.Method, "path", r.URL.Path, "error", authErr)
+			s.render(w, s.loginTmpl, http.StatusServiceUnavailable, pageData{
+				PageTitle:   t.AdminTitle,
+				CurrentPath: "/login",
+				T:           t,
+				GlobalError: t.ErrAdminBackupDBNotFound,
+			})
+			return nil, nil, t, false
+		}
 		if isPost {
 			s.redirectSessionExpired(w, r, t)
 		} else {
@@ -1255,6 +1268,291 @@ func (s *Server) handleAdminDeleteTLSPolicy(w http.ResponseWriter, r *http.Reque
 	http.Redirect(w, r, "/admin/tlspolicies", http.StatusSeeOther)
 }
 
+// --- Admin Backup & Restore ---
+
+func (s *Server) handleAdminBackupPage(w http.ResponseWriter, r *http.Request) {
+	sess, acc, t, ok := s.requireAdmin(w, r, false)
+	if !ok {
+		return
+	}
+	data := s.newAdminBackupData(r.Context(), t, sess, acc)
+	s.applyAdminFlash(w, r, &data)
+	s.render(w, s.adminTmpl, http.StatusOK, data)
+}
+
+func (s *Server) handleAdminExportBackup(w http.ResponseWriter, r *http.Request) {
+	sess, acc, t, ok := s.requireAdmin(w, r, true)
+	if !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	if err := r.ParseForm(); err != nil {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminBackupError = t.ErrAdminBackupPassphraseEmpty
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+
+	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminBackupError = t.ErrInvalidCSRF
+		s.render(w, s.adminTmpl, http.StatusForbidden, data)
+		return
+	}
+
+	passphrase := r.FormValue("passphrase")
+	confirmPassphrase := r.FormValue("confirm_passphrase")
+	if strings.TrimSpace(passphrase) == "" || strings.TrimSpace(confirmPassphrase) == "" {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminBackupError = t.ErrAdminBackupPassphraseEmpty
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+	if passphrase != confirmPassphrase {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminBackupError = t.ErrAdminBackupPassphraseMismatch
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+	if utf8.RuneCountInString(passphrase) < backup.MinPassphraseLength {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminBackupError = fmt.Sprintf(t.ErrAdminBackupPassphraseTooShort, backup.MinPassphraseLength)
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+	if len(passphrase) > backup.MaxPassphraseBytes {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminBackupError = t.ErrAdminBackupPassphraseTooLong
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+
+	snap, err := s.store.ExportBackup(r.Context())
+	if err != nil {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		if errors.Is(err, db.ErrDatabaseNotFound) {
+			s.logger.Error("admin_export_backup_db_not_found", "admin", acc.Email(), "error", err)
+			data.AdminBackupError = t.ErrAdminBackupDBNotFound
+			s.render(w, s.adminTmpl, http.StatusServiceUnavailable, data)
+			return
+		}
+		s.logger.Error("admin_export_backup_failed", "admin", acc.Email(), "error", err)
+		data.AdminBackupError = t.ErrInternal
+		s.render(w, s.adminTmpl, http.StatusInternalServerError, data)
+		return
+	}
+
+	nowUTC := s.now().UTC()
+	snap.CreatedAt = nowUTC
+	snap.AppVersion = version.Display()
+
+	encrypted, err := backup.EncryptSnapshotWithParams(snap, passphrase, s.backupKDF)
+	if err != nil {
+		s.logger.Error("admin_encrypt_backup_failed", "admin", acc.Email(), "error", err)
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminBackupError = t.ErrInternal
+		s.render(w, s.adminTmpl, http.StatusInternalServerError, data)
+		return
+	}
+
+	filename := fmt.Sprintf("tuxnet-mail-backup-%s%s", nowUTC.Format("20060102-150405Z"), backup.FileExtension)
+	s.logger.Info("admin_backup_exported",
+		"admin", acc.Email(),
+		"domains", len(snap.Domains),
+		"accounts", len(snap.Accounts),
+		"aliases", len(snap.Aliases),
+		"has_tls_policies", snap.HasTLSPolicies,
+		"tls_policies", len(snap.TLSPolicies),
+		"size_bytes", len(encrypted),
+	)
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	w.Header().Set("Content-Length", strconv.Itoa(len(encrypted)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(encrypted)
+}
+
+func (s *Server) handleAdminRestoreBackup(w http.ResponseWriter, r *http.Request) {
+	sess, acc, t, ok := s.requireAdmin(w, r, true)
+	if !ok {
+		return
+	}
+
+	// Stream multipart upload strictly in memory (zero temp files on read-only rootfs).
+	r.Body = http.MaxBytesReader(w, r.Body, backup.MaxUploadBytes+(1<<20))
+	mr, err := r.MultipartReader()
+	if err != nil {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminRestoreError = t.ErrAdminRestoreFileMissing
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+
+	var (
+		csrfToken      string
+		passphrase     string
+		confirmRestore string
+		fileBytes      []byte
+		fileTooLarge   bool
+	)
+	for {
+		part, nextErr := mr.NextPart()
+		if errors.Is(nextErr, io.EOF) {
+			break
+		}
+		if nextErr != nil {
+			var maxBytesErr *http.MaxBytesError
+			data := s.newAdminBackupData(r.Context(), t, sess, acc)
+			if errors.As(nextErr, &maxBytesErr) {
+				data.AdminRestoreError = t.ErrAdminRestoreFileTooLarge
+				s.render(w, s.adminTmpl, http.StatusRequestEntityTooLarge, data)
+				return
+			}
+			data.AdminRestoreError = t.ErrAdminRestoreInvalidFile
+			s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+			return
+		}
+
+		name := part.FormName()
+		switch name {
+		case "csrf_token":
+			b, readErr := io.ReadAll(io.LimitReader(part, 4096))
+			_ = part.Close()
+			if readErr == nil {
+				csrfToken = string(b)
+			}
+		case "passphrase":
+			b, readErr := io.ReadAll(io.LimitReader(part, backup.MaxPassphraseBytes+1))
+			_ = part.Close()
+			if readErr == nil {
+				passphrase = string(b)
+			}
+		case "confirm_restore":
+			b, readErr := io.ReadAll(io.LimitReader(part, 64))
+			_ = part.Close()
+			if readErr == nil {
+				confirmRestore = string(b)
+			}
+		case "backup_file":
+			b, readErr := io.ReadAll(io.LimitReader(part, backup.MaxUploadBytes+1))
+			_ = part.Close()
+			if readErr != nil {
+				var maxBytesErr *http.MaxBytesError
+				data := s.newAdminBackupData(r.Context(), t, sess, acc)
+				if errors.As(readErr, &maxBytesErr) {
+					data.AdminRestoreError = t.ErrAdminRestoreFileTooLarge
+					s.render(w, s.adminTmpl, http.StatusRequestEntityTooLarge, data)
+					return
+				}
+				data.AdminRestoreError = t.ErrAdminRestoreInvalidFile
+				s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+				return
+			}
+			if int64(len(b)) > backup.MaxUploadBytes {
+				fileTooLarge = true
+			} else {
+				fileBytes = b
+			}
+		default:
+			_ = part.Close()
+		}
+	}
+
+	if !auth.VerifyCSRF(sess.CSRFToken, csrfToken) {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminRestoreError = t.ErrInvalidCSRF
+		s.render(w, s.adminTmpl, http.StatusForbidden, data)
+		return
+	}
+	if fileTooLarge {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminRestoreError = t.ErrAdminRestoreFileTooLarge
+		s.render(w, s.adminTmpl, http.StatusRequestEntityTooLarge, data)
+		return
+	}
+	if !parseCheckboxString(confirmRestore) {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminRestoreError = t.ErrAdminRestoreConfirmRequired
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+	if len(fileBytes) == 0 {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminRestoreError = t.ErrAdminRestoreFileMissing
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+	if strings.TrimSpace(passphrase) == "" {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		data.AdminRestoreError = t.ErrAdminRestorePassphraseEmpty
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+
+	snap, err := backup.DecryptSnapshot(fileBytes, passphrase)
+	if err != nil {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		switch {
+		case errors.Is(err, backup.ErrInvalidFormat):
+			data.AdminRestoreError = t.ErrAdminRestoreInvalidFile
+			s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		case errors.Is(err, backup.ErrDecryptFailed):
+			s.logger.Warn("admin_restore_backup_decrypt_failed", "admin", acc.Email())
+			data.AdminRestoreError = t.ErrAdminRestoreDecryptFailed
+			s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		case errors.Is(err, backup.ErrInvalidPayload):
+			data.AdminRestoreError = t.ErrAdminRestoreInvalidPayload
+			s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		default:
+			s.logger.Error("admin_restore_backup_decrypt_error", "admin", acc.Email(), "error", err)
+			data.AdminRestoreError = t.ErrInternal
+			s.render(w, s.adminTmpl, http.StatusInternalServerError, data)
+		}
+		return
+	}
+
+	if err := s.store.RestoreBackup(r.Context(), snap); err != nil {
+		data := s.newAdminBackupData(r.Context(), t, sess, acc)
+		switch {
+		case errors.Is(err, db.ErrDatabaseNotFound):
+			s.logger.Error("admin_restore_backup_db_not_found", "admin", acc.Email(), "error", err)
+			data.AdminRestoreError = t.ErrAdminBackupDBNotFound
+			s.render(w, s.adminTmpl, http.StatusServiceUnavailable, data)
+		case errors.Is(err, db.ErrInvalidBackupData):
+			data.AdminRestoreError = t.ErrAdminRestoreInvalidPayload
+			s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		default:
+			s.logger.Error("admin_restore_backup_failed", "admin", acc.Email(), "error", err)
+			data.AdminRestoreError = t.ErrInternal
+			s.render(w, s.adminTmpl, http.StatusInternalServerError, data)
+		}
+		return
+	}
+
+	s.logger.Info("admin_backup_restored",
+		"admin", acc.Email(),
+		"domains", len(snap.Domains),
+		"accounts", len(snap.Accounts),
+		"aliases", len(snap.Aliases),
+		"has_tls_policies", snap.HasTLSPolicies,
+		"tls_policies", len(snap.TLSPolicies),
+	)
+
+	msg := fmt.Sprintf(t.SuccessAdminBackupRestored, len(snap.Domains), len(snap.Accounts), len(snap.Aliases))
+	if snap.HasTLSPolicies {
+		msg = fmt.Sprintf(t.SuccessAdminBackupRestoredTLS, len(snap.Domains), len(snap.Accounts), len(snap.Aliases), len(snap.TLSPolicies))
+	}
+	s.sessions.SetFlash(w, auth.Flash{
+		Section: "admin",
+		Kind:    "success",
+		Message: msg,
+	})
+	http.Redirect(w, r, "/admin/backup", http.StatusSeeOther)
+}
+
 // --- Admin View Data & Validation Helpers ---
 
 func (s *Server) hasTLSPoliciesTable(ctx context.Context) bool {
@@ -1459,6 +1757,21 @@ func (s *Server) newAdminTLSPoliciesData(ctx context.Context, t i18n.Messages, s
 	}
 }
 
+func (s *Server) newAdminBackupData(ctx context.Context, t i18n.Messages, sess *auth.Session, acc *db.Account) pageData {
+	return pageData{
+		PageTitle:                     t.AdminTitle + " — " + t.AdminTabBackup,
+		CurrentPath:                   "/admin/backup",
+		IsAdminPage:                   true,
+		T:                             t,
+		CSRFToken:                     sess.CSRFToken,
+		Account:                       acc,
+		AdminTab:                      "backup",
+		AdminTLSPoliciesAvailable:     s.hasTLSPoliciesTable(ctx),
+		AdminBackupPassphraseMinLen:   backup.MinPassphraseLength,
+		AdminBackupPassphraseHintText: fmt.Sprintf(t.AdminBackupPassphraseHint, backup.MinPassphraseLength),
+	}
+}
+
 func (s *Server) applyAdminFlash(w http.ResponseWriter, r *http.Request, data *pageData) {
 	if flash := s.sessions.ConsumeFlash(w, r); flash != nil {
 		if flash.Kind == "error" {
@@ -1605,7 +1918,11 @@ func parseMaxAliasesInput(raw string) (int, error) {
 }
 
 func parseFormCheckbox(r *http.Request, name string) bool {
-	switch strings.ToLower(strings.TrimSpace(r.FormValue(name))) {
+	return parseCheckboxString(r.FormValue(name))
+}
+
+func parseCheckboxString(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "true", "1", "on", "yes":
 		return true
 	default:

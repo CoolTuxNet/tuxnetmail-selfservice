@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"tuxnet-mail/internal/auth"
+	"tuxnet-mail/internal/backup"
 	"tuxnet-mail/internal/config"
 	"tuxnet-mail/internal/db"
 	"tuxnet-mail/internal/i18n"
@@ -33,6 +34,7 @@ type Server struct {
 	hasher          *auth.Hasher
 	totpCipher      *auth.TOTPCipher
 	totpReplay      *auth.TOTPReplayGuard
+	backupKDF       backup.KDFParams
 	loginLimiter    *RateLimiter
 	twofaLimiter    *RateLimiter
 	loginTmpl       *template.Template
@@ -128,12 +130,16 @@ type pageData struct {
 	PasswordError     string
 
 	// Admin section state
-	AdminTab                  string
-	AdminTLSPoliciesAvailable bool
-	AdminFormError            string
-	AdminListError            string
-	AdminPasswordHintText     string
-	AdminMaxAliasesHintText   string
+	AdminTab                      string
+	AdminTLSPoliciesAvailable     bool
+	AdminFormError                string
+	AdminListError                string
+	AdminBackupError              string
+	AdminRestoreError             string
+	AdminPasswordHintText         string
+	AdminMaxAliasesHintText       string
+	AdminBackupPassphraseMinLen   int
+	AdminBackupPassphraseHintText string
 	AdminAccounts         []db.Account
 	AdminDomains          []db.Domain
 	AdminAliases          []db.Alias
@@ -188,6 +194,7 @@ func NewServer(cfg *config.Config, store db.Store, logger *slog.Logger) (*Server
 		hasher:          auth.NewHasher(cfg.PasswordScheme, cfg.PasswordRounds),
 		totpCipher:      totpCipher,
 		totpReplay:      auth.NewTOTPReplayGuard(),
+		backupKDF:       backup.DefaultKDFParams(),
 		loginLimiter:    NewRateLimiter(cfg.LoginRateLimitMax, cfg.LoginRateLimitWindow),
 		twofaLimiter:    NewRateLimiter(cfg.LoginRateLimitMax, cfg.LoginRateLimitWindow),
 		loginTmpl:       loginTmpl,
@@ -235,6 +242,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/tlspolicies", s.handleAdminCreateTLSPolicy)
 	mux.HandleFunc("POST /admin/tlspolicies/{id}/update", s.handleAdminUpdateTLSPolicy)
 	mux.HandleFunc("POST /admin/tlspolicies/{id}/delete", s.handleAdminDeleteTLSPolicy)
+	mux.HandleFunc("GET /admin/backup", s.handleAdminBackupPage)
+	mux.HandleFunc("POST /admin/backup/export", s.handleAdminExportBackup)
+	mux.HandleFunc("POST /admin/backup/restore", s.handleAdminRestoreBackup)
 	mux.HandleFunc("POST /lang", s.handleSwitchLang)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(s.staticFS)))
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
@@ -282,7 +292,7 @@ func (s *Server) handleSwitchLang(w http.ResponseWriter, r *http.Request) {
 	})
 	next := "/"
 	switch r.FormValue("next") {
-	case "/login", "/2fa/setup", "/2fa/verify", "/admin/accounts", "/admin/domains", "/admin/aliases", "/admin/tlspolicies":
+	case "/login", "/2fa/setup", "/2fa/verify", "/admin/accounts", "/admin/domains", "/admin/aliases", "/admin/tlspolicies", "/admin/backup":
 		next = r.FormValue("next")
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
@@ -356,6 +366,11 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 			_, _ = auth.VerifyPassword(password, auth.DummySHA512Hash)
 			s.logger.Info("login_failed_unknown_account", "email", username+"@"+domain, "remote_ip", clientIP)
 			s.renderLoginError(w, r, t, http.StatusUnauthorized, emailInput, t.ErrInvalidCreds)
+			return
+		}
+		if errors.Is(err, db.ErrDatabaseNotFound) {
+			s.logger.Error("login_database_not_found", "error", err)
+			s.renderLoginError(w, r, t, http.StatusServiceUnavailable, emailInput, t.ErrAdminBackupDBNotFound)
 			return
 		}
 		s.logger.Error("login_db_error", "error", err)
@@ -822,34 +837,45 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*auth.Session, *db.Account, bool) {
-	sess, err := s.sessions.Read(r)
+	sess, acc, err := s.authenticateWithErr(w, r)
 	if err != nil {
 		return nil, nil, false
+	}
+	return sess, acc, true
+}
+
+func (s *Server) authenticateWithErr(w http.ResponseWriter, r *http.Request) (*auth.Session, *db.Account, error) {
+	sess, err := s.sessions.Read(r)
+	if err != nil {
+		return nil, nil, err
 	}
 	acc, err := s.store.GetAccountByID(r.Context(), sess.AccountID, sess.Username, sess.Domain)
 	if err != nil {
+		if errors.Is(err, db.ErrDatabaseNotFound) {
+			return nil, nil, err
+		}
 		s.sessions.Clear(w)
-		return nil, nil, false
+		return nil, nil, err
 	}
 	if !acc.Enabled || (acc.SendOnly && !s.cfg.AllowSendOnlyLogin) {
 		s.sessions.Clear(w)
-		return nil, nil, false
+		return nil, nil, db.ErrAccountNotFound
 	}
 	if !acc.TOTPEnabled {
 		s.sessions.Clear(w)
-		return nil, nil, false
+		return nil, nil, db.ErrAccountNotFound
 	}
 	expectedFP := s.sessions.PasswordFingerprint(acc.Password)
 	if subtle.ConstantTimeCompare([]byte(sess.PasswordFingerprint), []byte(expectedFP)) != 1 {
 		s.sessions.Clear(w)
-		return nil, nil, false
+		return nil, nil, db.ErrAccountNotFound
 	}
 	expectedTOTPFp := s.sessions.TOTPFingerprint(acc.TOTPSecret)
 	if subtle.ConstantTimeCompare([]byte(sess.TOTPFingerprint), []byte(expectedTOTPFp)) != 1 {
 		s.sessions.Clear(w)
-		return nil, nil, false
+		return nil, nil, db.ErrAccountNotFound
 	}
-	return sess, acc, true
+	return sess, acc, nil
 }
 
 func (s *Server) newDashboardData(ctx context.Context, t i18n.Messages, sess *auth.Session, acc *db.Account, selectedDomain, aliasInput string) pageData {

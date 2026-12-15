@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"tuxnet-mail/internal/auth"
+	"tuxnet-mail/internal/backup"
 	"tuxnet-mail/internal/config"
 	"tuxnet-mail/internal/db"
 	"tuxnet-mail/internal/version"
@@ -35,6 +36,7 @@ type mockStore struct {
 	aliases            []createdAlias
 	tlsPolicies        []db.TLSPolicy
 	tlsPoliciesMissing bool
+	dbNotFound         bool
 	nextAccountID      int64
 	nextDomainID       int64
 	nextAliasID        int64
@@ -671,6 +673,103 @@ func (m *mockStore) DeleteTLSPolicy(_ context.Context, id int64) (*db.TLSPolicy,
 	return nil, db.ErrTLSPolicyNotFound
 }
 
+func (m *mockStore) ExportBackup(_ context.Context) (*db.BackupSnapshot, error) {
+	if m.dbNotFound {
+		return nil, db.ErrDatabaseNotFound
+	}
+	m.ensureDomainRecords()
+	snap := &db.BackupSnapshot{
+		FormatVersion:  db.BackupFormatVersion,
+		CreatedAt:      time.Now().UTC(),
+		Schema:         "vmail",
+		Domains:        append([]db.Domain(nil), m.domainRecords...),
+		HasTLSPolicies: !m.tlsPoliciesMissing,
+	}
+	for _, acc := range m.accounts {
+		cp := *acc
+		cp.TOTPSecret = strings.TrimSpace(cp.TOTPSecret)
+		cp.TOTPEnabled = cp.TOTPSecret != ""
+		snap.Accounts = append(snap.Accounts, cp)
+	}
+	for _, a := range m.aliases {
+		snap.Aliases = append(snap.Aliases, db.Alias{
+			ID:                  a.id,
+			SourceUsername:      a.sourceUser,
+			SourceDomain:        a.sourceDom,
+			DestinationUsername: a.destUser,
+			DestinationDomain:   a.destDom,
+			Enabled:             a.enabled,
+		})
+	}
+	if !m.tlsPoliciesMissing {
+		snap.TLSPolicies = append([]db.TLSPolicy(nil), m.tlsPolicies...)
+	}
+	return snap, nil
+}
+
+func (m *mockStore) RestoreBackup(_ context.Context, snap *db.BackupSnapshot) error {
+	if m.dbNotFound {
+		return db.ErrDatabaseNotFound
+	}
+	if err := db.ValidateBackupSnapshot(snap); err != nil {
+		return err
+	}
+
+	m.domainRecords = append([]db.Domain(nil), snap.Domains...)
+	m.syncDomainStrings()
+	var maxDomID int64
+	for _, d := range m.domainRecords {
+		if d.ID > maxDomID {
+			maxDomID = d.ID
+		}
+	}
+	m.nextDomainID = maxDomID + 1
+
+	m.accounts = make(map[string]*db.Account, len(snap.Accounts))
+	var maxAccID int64
+	for _, acc := range snap.Accounts {
+		cp := acc
+		cp.TOTPSecret = strings.TrimSpace(cp.TOTPSecret)
+		cp.TOTPEnabled = cp.TOTPSecret != ""
+		key := strings.ToLower(cp.Username + "@" + cp.Domain)
+		m.accounts[key] = &cp
+		if cp.ID > maxAccID {
+			maxAccID = cp.ID
+		}
+	}
+	m.nextAccountID = maxAccID + 1
+
+	m.aliases = make([]createdAlias, 0, len(snap.Aliases))
+	var maxAliasID int64
+	for _, a := range snap.Aliases {
+		m.aliases = append(m.aliases, createdAlias{
+			id:         a.ID,
+			sourceUser: a.SourceUsername,
+			sourceDom:  a.SourceDomain,
+			destUser:   a.DestinationUsername,
+			destDom:    a.DestinationDomain,
+			enabled:    a.Enabled,
+		})
+		if a.ID > maxAliasID {
+			maxAliasID = a.ID
+		}
+	}
+	m.nextAliasID = maxAliasID + 1
+
+	if snap.HasTLSPolicies {
+		m.tlsPoliciesMissing = false
+		m.tlsPolicies = append([]db.TLSPolicy(nil), snap.TLSPolicies...)
+		var maxTLSID int64
+		for _, p := range m.tlsPolicies {
+			if p.ID > maxTLSID {
+				maxTLSID = p.ID
+			}
+		}
+		m.nextTLSPolicyID = maxTLSID + 1
+	}
+	return nil
+}
+
 var csrfRe = regexp.MustCompile(`name="csrf_token" value="([a-f0-9]+)"`)
 
 func extractCSRF(t *testing.T, body string) string {
@@ -710,6 +809,7 @@ func newTestServer(t *testing.T, store *mockStore) *Server {
 	if err != nil {
 		t.Fatalf("NewServer failed: %v", err)
 	}
+	srv.backupKDF = backup.KDFParams{Time: 1, MemoryKiB: 1024, Threads: 1}
 	return srv
 }
 
