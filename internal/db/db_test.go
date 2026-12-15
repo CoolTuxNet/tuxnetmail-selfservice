@@ -272,6 +272,96 @@ func TestValidateMaxAliasesAndResolve(t *testing.T) {
 	}
 }
 
+func TestPlannedTableCreatesAndDDL(t *testing.T) {
+	r := &Repository{
+		schemaName:           "custom_mail",
+		domainTableName:      "domains",
+		accountTableName:     "accounts",
+		aliasesTableName:     "aliases",
+		tlsPoliciesTableName: "tlspolicies",
+		domainTable:          `"custom_mail"."domains"`,
+		accountTable:         `"custom_mail"."accounts"`,
+		aliasesTable:         `"custom_mail"."aliases"`,
+		tlsPoliciesTable:     `"custom_mail"."tlspolicies"`,
+		defaultMaxAliases:    DefaultMaxAliases,
+	}
+
+	if got := schemaDDL(r.schemaName); got != `CREATE SCHEMA IF NOT EXISTS "custom_mail"` {
+		t.Fatalf("schemaDDL() = %q", got)
+	}
+
+	// 1. Empty database with createTLSPolicies=false creates only domain -> account -> aliases.
+	plansCore := r.plannedTableCreates(map[string]bool{}, false)
+	if len(plansCore) != 3 {
+		t.Fatalf("plannedTableCreates(empty, false) len = %d, want 3", len(plansCore))
+	}
+	wantCoreNames := []string{"domains", "accounts", "aliases"}
+	for i, want := range wantCoreNames {
+		if plansCore[i].name != want {
+			t.Fatalf("plansCore[%d].name = %q, want %q", i, plansCore[i].name, want)
+		}
+	}
+	if !strings.Contains(plansCore[0].ddl, `CREATE TABLE IF NOT EXISTS "custom_mail"."domains"`) {
+		t.Fatalf("unexpected domain DDL: %s", plansCore[0].ddl)
+	}
+	for _, wantSub := range []string{
+		`CREATE TABLE IF NOT EXISTS "custom_mail"."accounts"`,
+		`REFERENCES "custom_mail"."domains" (domain)`,
+		`max_aliases INTEGER`,
+		`DEFAULT 20`,
+		`admin       BOOLEAN`,
+		`totp_secret VARCHAR(255)`,
+	} {
+		if !strings.Contains(plansCore[1].ddl, wantSub) {
+			t.Fatalf("account DDL missing %q:\n%s", wantSub, plansCore[1].ddl)
+		}
+	}
+	if !strings.Contains(plansCore[2].ddl, `REFERENCES "custom_mail"."domains" (domain)`) {
+		t.Fatalf("aliases DDL missing domain FK:\n%s", plansCore[2].ddl)
+	}
+
+	// 2. Empty database with createTLSPolicies=true also creates tlspolicies with all 8 policy levels.
+	plansAll := r.plannedTableCreates(map[string]bool{}, true)
+	if len(plansAll) != 4 || plansAll[3].name != "tlspolicies" {
+		t.Fatalf("plannedTableCreates(empty, true) = %+v, want 4 tables ending with tlspolicies", plansAll)
+	}
+	for _, level := range ValidTLSPolicies {
+		if !strings.Contains(plansAll[3].ddl, "'"+level+"'") {
+			t.Fatalf("tlspolicies DDL missing policy level %q:\n%s", level, plansAll[3].ddl)
+		}
+	}
+
+	// 3. Existing core tables with createTLSPolicies=false plans zero tables.
+	coreExisting := map[string]bool{"domains": true, "accounts": true, "aliases": true}
+	if got := r.plannedTableCreates(coreExisting, false); len(got) != 0 {
+		t.Fatalf("plannedTableCreates(coreExisting, false) len = %d, want 0", len(got))
+	}
+
+	// 4. Existing core tables with createTLSPolicies=true plans only tlspolicies.
+	plansTLSOnly := r.plannedTableCreates(coreExisting, true)
+	if len(plansTLSOnly) != 1 || plansTLSOnly[0].name != "tlspolicies" {
+		t.Fatalf("plannedTableCreates(coreExisting, true) = %+v, want [tlspolicies]", plansTLSOnly)
+	}
+
+	// 5. All tables existing plans zero tables regardless of createTLSPolicies.
+	allExisting := map[string]bool{"domains": true, "accounts": true, "aliases": true, "tlspolicies": true}
+	if got := r.plannedTableCreates(allExisting, true); len(got) != 0 {
+		t.Fatalf("plannedTableCreates(allExisting, true) len = %d, want 0", len(got))
+	}
+}
+
+func TestSchemaInitLockKey(t *testing.T) {
+	k1 := schemaInitLockKey("vmail")
+	k2 := schemaInitLockKey("VMAIL")
+	k3 := schemaInitLockKey("other_schema")
+	if k1 != k2 {
+		t.Fatalf("expected case-insensitive equal schema init lock keys, got %d vs %d", k1, k2)
+	}
+	if k1 == k3 {
+		t.Fatalf("expected distinct schema init lock keys for different schemas, got %d", k1)
+	}
+}
+
 func TestValidateTLSPolicyFields(t *testing.T) {
 	// Valid recipient domains (exact and Postfix leading-dot subdomain wildcard).
 	validDomains := map[string]string{

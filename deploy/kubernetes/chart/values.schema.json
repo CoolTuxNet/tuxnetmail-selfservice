@@ -171,6 +171,13 @@
           "type": "string",
           "description": "Optional TLS policy table name in DB_SCHEMA (default: tlspolicies; admin tab is shown only when the table exists)"
         },
+        "CREATE_TLSPOLICIES_TABLE": {
+          "type": [
+            "string",
+            "boolean"
+          ],
+          "description": "Automatically create the optional tlspolicies table on startup if it does not exist (true/false, default: false)"
+        },
         "PASSWORD_SCHEME": {
           "type": "string",
           "enum": [

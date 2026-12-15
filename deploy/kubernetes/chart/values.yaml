@@ -128,6 +128,9 @@ env:
   # Optional TLS policy table name in DB_SCHEMA (admin tab shown only if table exists)
   DB_TABLE_TLSPOLICIES: "tlspolicies"
 
+  # Automatically create the optional tlspolicies table on startup if missing (true/false)
+  CREATE_TLSPOLICIES_TABLE: "false"
+
   # Dovecot hash scheme written on password change: SHA512-CRYPT, ARGON2ID, BLF-CRYPT
   PASSWORD_SCHEME: "SHA512-CRYPT"
 

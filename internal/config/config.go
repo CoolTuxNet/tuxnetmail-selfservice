@@ -32,11 +32,12 @@ type Config struct {
 	DBSSLMode   string
 
 	// Configurable vmail schema and table names (defaults match CSV structure).
-	DBSchema           string
-	DBTableAccount     string
-	DBTableAliases     string
-	DBTableDomain      string
-	DBTableTLSPolicies string
+	DBSchema               string
+	DBTableAccount         string
+	DBTableAliases         string
+	DBTableDomain          string
+	DBTableTLSPolicies     string
+	CreateTLSPoliciesTable bool
 
 	// Password hashing settings.
 	PasswordScheme    string // SHA512-CRYPT (default), ARGON2ID, BLF-CRYPT
@@ -79,8 +80,9 @@ func Load() (*Config, error) {
 		DBSchema:             getEnv("DB_SCHEMA", "vmail"),
 		DBTableAccount:       getEnv("DB_TABLE_ACCOUNT", "account"),
 		DBTableAliases:       getEnv("DB_TABLE_ALIASES", "aliases"),
-		DBTableDomain:        getEnv("DB_TABLE_DOMAIN", "domain"),
-		DBTableTLSPolicies:   getEnv("DB_TABLE_TLSPOLICIES", "tlspolicies"),
+		DBTableDomain:          getEnv("DB_TABLE_DOMAIN", "domain"),
+		DBTableTLSPolicies:     getEnv("DB_TABLE_TLSPOLICIES", "tlspolicies"),
+		CreateTLSPoliciesTable: getEnvBool("CREATE_TLSPOLICIES_TABLE", false),
 		PasswordScheme:       strings.ToUpper(getEnv("PASSWORD_SCHEME", "SHA512-CRYPT")),
 		LogFormat:            strings.ToLower(getEnv("LOG_FORMAT", "text")),
 		LogLevel:             strings.ToLower(getEnv("LOG_LEVEL", "info")),

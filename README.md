@@ -37,6 +37,7 @@ A minimal, security-hardened Go web application packaged as a scratch-based OCI 
 - **Bilingual UI (German & English)**: Auto-detected from `Accept-Language` with a one-click `DE` / `EN` toggle.
 - **Zero-JavaScript / Strict CSP**: Embedded HTML/CSS assets (`//go:embed`), strict `Content-Security-Policy`, CSRF tokens, signed `HttpOnly` cookies, and per-IP login rate limiting.
 - **Cloud-Native OCI Container**: Multi-stage build producing a static `CGO_ENABLED=0` binary in a `scratch` image running as UID/GID `65532:65532` with `/healthz` and `/readyz` endpoints.
+- **Automatic Schema Bootstrap**: On startup, if the configured schema or core tables (`domain`, `account`, `aliases`) do not yet exist in PostgreSQL, they are automatically created in dependency order. Creation of the optional `tlspolicies` table is controlled via `CREATE_TLSPOLICIES_TABLE` (default: `false`). When all expected tables already exist, no DDL is executed so least-privilege database roles continue to work without `CREATE` privileges.
 
 ---
 
@@ -106,6 +107,7 @@ GRANT USAGE, SELECT ON SEQUENCE vmail.account_id_seq, vmail.domain_id_seq, vmail
 | `DB_TABLE_ALIASES` | `aliases` | Aliases table name in `DB_SCHEMA`. |
 | `DB_TABLE_DOMAIN` | `domain` | Domain table name in `DB_SCHEMA`. |
 | `DB_TABLE_TLSPOLICIES` | `tlspolicies` | Optional TLS policy table name in `DB_SCHEMA` (tab is shown only if the table exists). |
+| `CREATE_TLSPOLICIES_TABLE` | `false` | Automatically create the optional `tlspolicies` table on startup if it does not exist (`true`/`false`). Core tables (`domain`, `account`, `aliases`) are created automatically if missing. |
 | `PASSWORD_SCHEME` | `SHA512-CRYPT` | Dovecot hash scheme written on password change (`SHA512-CRYPT`, `ARGON2ID`, `BLF-CRYPT`). |
 | `PASSWORD_ROUNDS` | `5000` | Rounds for `SHA512-CRYPT` (`1000`–`999999999`). |
 | `PASSWORD_MIN_LENGTH` | `12` | Minimum character length for new passwords (`8`–`128`). |

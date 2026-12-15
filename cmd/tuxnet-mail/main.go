@@ -49,6 +49,21 @@ func main() {
 	defer repo.Close()
 	repo.SetDefaultMaxAliases(cfg.MaxUserAliases)
 
+	initCtx, initCancel := context.WithTimeout(ctx, 15*time.Second)
+	createdTables, err := repo.EnsureSchema(initCtx, cfg.CreateTLSPoliciesTable)
+	initCancel()
+	if err != nil {
+		logger.Error("database_schema_init_failed", "error", err)
+		os.Exit(1)
+	}
+	if len(createdTables) > 0 {
+		logger.Info("database_schema_initialized",
+			"schema", cfg.DBSchema,
+			"created_tables", createdTables,
+			"create_tlspolicies_table", cfg.CreateTLSPoliciesTable,
+		)
+	}
+
 	checkCtx, checkCancel := context.WithTimeout(ctx, 3*time.Second)
 	tlsPoliciesAvailable, tlsCheckErr := repo.HasTLSPoliciesTable(checkCtx)
 	checkCancel()
