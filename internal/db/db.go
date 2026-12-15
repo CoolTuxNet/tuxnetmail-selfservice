@@ -692,7 +692,7 @@ func (r *Repository) ListDomains(ctx context.Context) ([]string, error) {
 	query := fmt.Sprintf(`
 		SELECT domain
 		FROM %s
-		ORDER BY domain ASC
+		ORDER BY LOWER(domain) ASC, domain ASC
 	`, r.domainTable)
 
 	rows, err := r.pool.Query(ctx, query)
@@ -731,7 +731,7 @@ func (r *Repository) ListUserAliasesByPrefix(ctx context.Context, destUsername, 
 		  AND LOWER(destination_domain) = LOWER($2)
 		  AND source_username IS NOT NULL
 		  AND LEFT(LOWER(source_username), CHAR_LENGTH($3)) = LOWER($3)
-		ORDER BY source_domain ASC, source_username ASC
+		ORDER BY LOWER(source_username) ASC, LOWER(source_domain) ASC, id ASC
 	`, r.aliasesTable)
 
 	rows, err := r.pool.Query(ctx, query, destUsername, destDomain, cleanPrefix)
@@ -951,13 +951,13 @@ func (r *Repository) DeleteAlias(ctx context.Context, id int64, destUsername, de
 	return &a, nil
 }
 
-// ListAccounts returns all mail accounts sorted by domain and username.
+// ListAccounts returns all mail accounts sorted alphabetically by email address.
 // Password hashes and raw TOTP secrets are intentionally omitted.
 func (r *Repository) ListAccounts(ctx context.Context) ([]Account, error) {
 	query := fmt.Sprintf(`
 		SELECT id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 		FROM %s
-		ORDER BY domain ASC, username ASC, id ASC
+		ORDER BY LOWER(username) ASC, LOWER(domain) ASC, id ASC
 	`, r.accountTable)
 
 	rows, err := r.pool.Query(ctx, query)
@@ -1305,7 +1305,7 @@ func (r *Repository) ListDomainRecords(ctx context.Context) ([]Domain, error) {
 	query := fmt.Sprintf(`
 		SELECT id, domain
 		FROM %s
-		ORDER BY domain ASC, id ASC
+		ORDER BY LOWER(domain) ASC, domain ASC, id ASC
 	`, r.domainTable)
 
 	rows, err := r.pool.Query(ctx, query)
@@ -1507,12 +1507,12 @@ func (r *Repository) DeleteDomain(ctx context.Context, id int64) (*Domain, error
 	return &deleted, nil
 }
 
-// ListAllAliases returns all rows in vmail.aliases sorted by source and destination.
+// ListAllAliases returns all rows in vmail.aliases sorted alphabetically by source and destination.
 func (r *Repository) ListAllAliases(ctx context.Context) ([]Alias, error) {
 	query := fmt.Sprintf(`
 		SELECT id, COALESCE(source_username, ''), source_domain, destination_username, destination_domain, COALESCE(enabled, false)
 		FROM %s
-		ORDER BY source_domain ASC, COALESCE(source_username, '') ASC, destination_domain ASC, destination_username ASC, id ASC
+		ORDER BY LOWER(COALESCE(source_username, '')) ASC, LOWER(source_domain) ASC, LOWER(destination_username) ASC, LOWER(destination_domain) ASC, id ASC
 	`, r.aliasesTable)
 
 	rows, err := r.pool.Query(ctx, query)
@@ -1800,7 +1800,7 @@ func (r *Repository) ListTLSPolicies(ctx context.Context) ([]TLSPolicy, error) {
 	query := fmt.Sprintf(`
 		SELECT id, domain, policy::text, COALESCE(params, '')
 		FROM %s
-		ORDER BY domain ASC, id ASC
+		ORDER BY LOWER(LTRIM(domain, '.')) ASC, LOWER(domain) ASC, id ASC
 	`, r.tlsPoliciesTable)
 
 	rows, err := r.pool.Query(ctx, query)

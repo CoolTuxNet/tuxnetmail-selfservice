@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,7 +58,7 @@ func (m *mockStore) syncDomainStrings() {
 	for _, d := range m.domainRecords {
 		m.domains = append(m.domains, d.Domain)
 	}
-	sort.Strings(m.domains)
+	sortDomainStrings(m.domains)
 }
 
 func (m *mockStore) resolveDomain(domain string) (string, bool) {
@@ -160,12 +159,7 @@ func (m *mockStore) ListUserAliasesByPrefix(_ context.Context, destUsername, des
 			Enabled:             a.enabled,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].SourceDomain != out[j].SourceDomain {
-			return out[i].SourceDomain < out[j].SourceDomain
-		}
-		return out[i].SourceUsername < out[j].SourceUsername
-	})
+	sortAliases(out)
 	return out, nil
 }
 
@@ -279,15 +273,7 @@ func (m *mockStore) ListAccounts(_ context.Context) ([]db.Account, error) {
 		cp.TOTPSecret = ""
 		out = append(out, cp)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Domain != out[j].Domain {
-			return out[i].Domain < out[j].Domain
-		}
-		if out[i].Username != out[j].Username {
-			return out[i].Username < out[j].Username
-		}
-		return out[i].ID < out[j].ID
-	})
+	sortAccounts(out)
 	return out, nil
 }
 
@@ -404,12 +390,7 @@ func (m *mockStore) ResetAccountTOTP(_ context.Context, id int64) (*db.Account, 
 func (m *mockStore) ListDomainRecords(_ context.Context) ([]db.Domain, error) {
 	m.ensureDomainRecords()
 	out := append([]db.Domain(nil), m.domainRecords...)
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Domain != out[j].Domain {
-			return out[i].Domain < out[j].Domain
-		}
-		return out[i].ID < out[j].ID
-	})
+	sortDomainRecords(out)
 	return out, nil
 }
 
@@ -502,21 +483,7 @@ func (m *mockStore) ListAllAliases(_ context.Context) ([]db.Alias, error) {
 			Enabled:             a.enabled,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].SourceDomain != out[j].SourceDomain {
-			return out[i].SourceDomain < out[j].SourceDomain
-		}
-		if out[i].SourceUsername != out[j].SourceUsername {
-			return out[i].SourceUsername < out[j].SourceUsername
-		}
-		if out[i].DestinationDomain != out[j].DestinationDomain {
-			return out[i].DestinationDomain < out[j].DestinationDomain
-		}
-		if out[i].DestinationUsername != out[j].DestinationUsername {
-			return out[i].DestinationUsername < out[j].DestinationUsername
-		}
-		return out[i].ID < out[j].ID
-	})
+	sortAliases(out)
 	return out, nil
 }
 
@@ -638,12 +605,7 @@ func (m *mockStore) HasTLSPoliciesTable(_ context.Context) (bool, error) {
 
 func (m *mockStore) ListTLSPolicies(_ context.Context) ([]db.TLSPolicy, error) {
 	out := append([]db.TLSPolicy(nil), m.tlsPolicies...)
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Domain != out[j].Domain {
-			return out[i].Domain < out[j].Domain
-		}
-		return out[i].ID < out[j].ID
-	})
+	sortTLSPolicies(out)
 	return out, nil
 }
 
@@ -1371,4 +1333,86 @@ func TestPerUserCustomAliasLimitFromAccountColumn(t *testing.T) {
 	if rec5.Code != http.StatusConflict || !strings.Contains(rec5.Body.String(), "limit: 0") {
 		t.Fatalf("POST /aliases with max_aliases=0 status = %d, want 409 with limit: 0 message", rec5.Code)
 	}
+}
+
+func tableBody(t *testing.T, html string) string {
+	t.Helper()
+	start := strings.Index(html, "<tbody>")
+	end := strings.Index(html, "</tbody>")
+	if start < 0 || end < start {
+		t.Fatalf("could not find <tbody>...</tbody> in HTML response")
+	}
+	return html[start:end]
+}
+
+func assertSubstringsInOrder(t *testing.T, body string, want []string) {
+	t.Helper()
+	pos := 0
+	for _, s := range want {
+		idx := strings.Index(body[pos:], s)
+		if idx < 0 {
+			t.Fatalf("expected %q to appear after byte %d in HTML response", s, pos)
+		}
+		pos += idx + len(s)
+	}
+}
+
+func TestSelfServiceAlphabeticalOrdering(t *testing.T) {
+	hasher := auth.NewHasher(auth.SchemeSHA512Crypt, 1000)
+	pwHash, err := hasher.Hash("OrderPass!2026")
+	if err != nil {
+		t.Fatalf("Hash failed: %v", err)
+	}
+
+	const totpSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+	store := &mockStore{
+		accounts: map[string]*db.Account{
+			"clara.fischer@zebra.net": {
+				ID:         7,
+				Username:   "clara.fischer",
+				Domain:     "zebra.net",
+				Password:   pwHash,
+				Quota:      2048,
+				Enabled:    true,
+				Prefix:     "cf-",
+				MaxAliases: 20,
+				TOTPSecret: totpSecret,
+			},
+		},
+		domains: []string{"zebra.net", "alpha.org", "middle.com"},
+		aliases: []createdAlias{
+			{id: 1, sourceUser: "cf-zebra", sourceDom: "alpha.org", destUser: "clara.fischer", destDom: "zebra.net", enabled: true},
+			{id: 2, sourceUser: "cf-Beta", sourceDom: "middle.com", destUser: "clara.fischer", destDom: "zebra.net", enabled: true},
+			{id: 3, sourceUser: "cf-alpha", sourceDom: "zebra.net", destUser: "clara.fischer", destDom: "zebra.net", enabled: true},
+			{id: 4, sourceUser: "cf-beta", sourceDom: "alpha.org", destUser: "clara.fischer", destDom: "zebra.net", enabled: true},
+		},
+	}
+
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+	sessCookie, _ := loginTestUser(t, handler, "clara.fischer@zebra.net", "OrderPass!2026", totpSecret)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(sessCookie)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	// Domains dropdown must be in ascending alphabetical order.
+	assertSubstringsInOrder(t, body, []string{
+		`<option value="alpha.org"`,
+		`<option value="middle.com"`,
+		`<option value="zebra.net"`,
+	})
+
+	// Self-service aliases table must be in ascending alphabetical order by displayed address.
+	assertSubstringsInOrder(t, tableBody(t, body), []string{
+		`>cf-alpha@zebra.net<`,
+		`>cf-beta@alpha.org<`,
+		`>cf-Beta@middle.com<`,
+		`>cf-zebra@alpha.org<`,
+	})
 }

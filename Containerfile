@@ -1,4 +1,4 @@
-ARG VERSION="0.13.0"
+ARG VERSION="0.14.0"
 
 FROM docker.io/library/golang:1.26-alpine AS builder
 

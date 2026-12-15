@@ -966,3 +966,131 @@ func TestAdminTLSPoliciesOptionalWhenTableMissing(t *testing.T) {
 		t.Fatalf("GET /admin/tlspolicies once table exists status = %d, want 200", recTLSAvail.Code)
 	}
 }
+
+func TestAdminAlphabeticalOrdering(t *testing.T) {
+	hasher := auth.NewHasher(auth.SchemeSHA512Crypt, 1000)
+	pwHash, err := hasher.Hash("AdminOrder!2026")
+	if err != nil {
+		t.Fatalf("Hash failed: %v", err)
+	}
+
+	store := &mockStore{
+		accounts: map[string]*db.Account{
+			"zoe.baker@alpha.org": {
+				ID:         1,
+				Username:   "zoe.baker",
+				Domain:     "alpha.org",
+				Password:   pwHash,
+				Enabled:    true,
+				MaxAliases: 20,
+				TOTPSecret: testUserTOTPSecret,
+			},
+			"alex.meier@zebra.net": {
+				ID:         2,
+				Username:   "alex.meier",
+				Domain:     "zebra.net",
+				Password:   pwHash,
+				Enabled:    true,
+				Admin:      true,
+				MaxAliases: 20,
+				TOTPSecret: testAdminTOTPSecret,
+			},
+			"clara.fischer@middle.com": {
+				ID:         3,
+				Username:   "clara.fischer",
+				Domain:     "middle.com",
+				Password:   pwHash,
+				Enabled:    true,
+				MaxAliases: 20,
+				TOTPSecret: testUserTOTPSecret,
+			},
+			"bruno.klein@alpha.org": {
+				ID:         4,
+				Username:   "bruno.klein",
+				Domain:     "alpha.org",
+				Password:   pwHash,
+				Enabled:    true,
+				MaxAliases: 20,
+				TOTPSecret: testUserTOTPSecret,
+			},
+		},
+		domainRecords: []db.Domain{
+			{ID: 1, Domain: "zebra.net"},
+			{ID: 2, Domain: "alpha.org"},
+			{ID: 3, Domain: "middle.com"},
+		},
+		aliases: []createdAlias{
+			{id: 1, sourceUser: "z-sales", sourceDom: "alpha.org", destUser: "zoe.baker", destDom: "alpha.org", enabled: true},
+			{id: 2, sourceUser: "info", sourceDom: "zebra.net", destUser: "zoe.baker", destDom: "alpha.org", enabled: true},
+			{id: 3, sourceUser: "", sourceDom: "zebra.net", destUser: "alex.meier", destDom: "zebra.net", enabled: true},
+			{id: 4, sourceUser: "a-help", sourceDom: "zebra.net", destUser: "clara.fischer", destDom: "middle.com", enabled: true},
+			{id: 5, sourceUser: "info", sourceDom: "zebra.net", destUser: "alex.meier", destDom: "zebra.net", enabled: true},
+			{id: 6, sourceUser: "", sourceDom: "alpha.org", destUser: "alex.meier", destDom: "zebra.net", enabled: true},
+		},
+		tlsPolicies: []db.TLSPolicy{
+			{ID: 1, Domain: "web.de", Policy: "encrypt"},
+			{ID: 2, Domain: "gmx.de", Policy: "dane"},
+			{ID: 3, Domain: "alpha.org", Policy: "secure"},
+			{ID: 4, Domain: ".gmx.de", Policy: "encrypt"},
+		},
+	}
+
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+	adminCookie, _ := loginTestUser(t, handler, "alex.meier@zebra.net", "AdminOrder!2026", testAdminTOTPSecret)
+
+	getBody := func(path string) string {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(adminCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+
+	// 1. Admin Accounts: domain dropdown and accounts table in ascending alphabetical order.
+	accBody := getBody("/admin/accounts")
+	assertSubstringsInOrder(t, accBody, []string{
+		`<option value="alpha.org"`,
+		`<option value="middle.com"`,
+		`<option value="zebra.net"`,
+	})
+	assertSubstringsInOrder(t, tableBody(t, accBody), []string{
+		`>alex.meier@zebra.net<`,
+		`>bruno.klein@alpha.org<`,
+		`>clara.fischer@middle.com<`,
+		`>zoe.baker@alpha.org<`,
+	})
+
+	// 2. Admin Domains: domains table in ascending alphabetical order.
+	domBody := getBody("/admin/domains")
+	assertSubstringsInOrder(t, tableBody(t, domBody), []string{
+		`>alpha.org<`,
+		`>middle.com<`,
+		`>zebra.net<`,
+	})
+
+	// 3. Admin Aliases: aliases table in ascending alphabetical order by source, then destination.
+	aliasBody := getBody("/admin/aliases")
+	assertSubstringsInOrder(t, tableBody(t, aliasBody), []string{
+		`>@alpha.org<`,
+		`>@zebra.net<`,
+		`>a-help@zebra.net<`,
+		`>info@zebra.net<`,
+		`>alex.meier@zebra.net<`,
+		`>info@zebra.net<`,
+		`>zoe.baker@alpha.org<`,
+		`>z-sales@alpha.org<`,
+	})
+
+	// 4. Admin TLS Policies: TLS policies table in ascending alphabetical order by domain.
+	tlsBody := getBody("/admin/tlspolicies")
+	assertSubstringsInOrder(t, tableBody(t, tlsBody), []string{
+		`>alpha.org<`,
+		`>.gmx.de<`,
+		`>gmx.de<`,
+		`>web.de<`,
+	})
+}

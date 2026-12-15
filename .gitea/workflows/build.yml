@@ -3,7 +3,6 @@ name: Build and Push OCI Image
 on:
   push:
     branches:
-      - main
       - dev
     tags:
       - "v*"
@@ -24,15 +23,21 @@ jobs:
         id: meta
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            TAG="${GITHUB_REF_NAME#v}"
+            APP_VERSION="${GITHUB_REF_NAME#v}"
           else
-            TAG=$(grep -E '^ARG VERSION=' Containerfile | cut -d'"' -f2)
+            APP_VERSION=$(grep -E '^ARG VERSION=' Containerfile | cut -d'"' -f2)
           fi
-          if [ -z "${TAG}" ]; then
-            echo "Error: could not determine version tag from git tag or Containerfile" >&2
+          if [ -z "${APP_VERSION}" ]; then
+            echo "Error: could not determine version from git tag or Containerfile" >&2
             exit 1
           fi
+          if [ "${GITHUB_REF}" = "refs/heads/dev" ] || { [ "${GITHUB_REF_TYPE}" = "branch" ] && [ "${GITHUB_REF_NAME}" = "dev" ]; }; then
+            TAG="dev-${APP_VERSION#dev-}"
+          else
+            TAG="${APP_VERSION}"
+          fi
           IMAGE_LOWER=$(printf '%s' "${IMAGE}" | tr '[:upper:]' '[:lower:]')
+          echo "version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "image=${IMAGE_LOWER}" >> "$GITHUB_OUTPUT"
 
@@ -56,7 +61,7 @@ jobs:
           platforms: |
             linux/amd64
           build-args: |
-            VERSION=${{ steps.meta.outputs.tag }}
+            VERSION=${{ steps.meta.outputs.version }}
           push: false
 
       - name: Login to Container Registry
@@ -74,6 +79,6 @@ jobs:
           platforms: |
             linux/amd64
           build-args: |
-            VERSION=${{ steps.meta.outputs.tag }}
+            VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ env.REGISTRY }}/${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
           outputs: type=registry,oci-mediatypes=true

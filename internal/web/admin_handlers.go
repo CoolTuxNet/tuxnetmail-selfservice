@@ -1305,11 +1305,13 @@ func (s *Server) newAdminAccountsData(ctx context.Context, t i18n.Messages, sess
 		s.logger.Error("admin_list_domains_failed", "error", err)
 		globalErr = t.ErrInternal
 	}
+	sortDomainStrings(domains)
 	accounts, err := s.store.ListAccounts(ctx)
 	if err != nil {
 		s.logger.Error("admin_list_accounts_failed", "error", err)
 		globalErr = t.ErrInternal
 	}
+	sortAccounts(accounts)
 
 	defaultMax := s.defaultMaxUserAliases()
 	f := adminAccountForm{
@@ -1356,6 +1358,7 @@ func (s *Server) newAdminDomainsData(ctx context.Context, t i18n.Messages, sess 
 		s.logger.Error("admin_list_domain_records_failed", "error", err)
 		globalErr = t.ErrInternal
 	}
+	sortDomainRecords(domains)
 
 	f := adminDomainForm{}
 	if form != nil {
@@ -1384,11 +1387,13 @@ func (s *Server) newAdminAliasesData(ctx context.Context, t i18n.Messages, sess 
 		s.logger.Error("admin_list_domains_failed", "error", err)
 		globalErr = t.ErrInternal
 	}
+	sortDomainStrings(domains)
 	aliases, err := s.store.ListAllAliases(ctx)
 	if err != nil {
 		s.logger.Error("admin_list_aliases_failed", "error", err)
 		globalErr = t.ErrInternal
 	}
+	sortAliases(aliases)
 
 	defaultDom := defaultDomainChoice(domains, acc.Domain)
 	f := adminAliasForm{
@@ -1426,6 +1431,7 @@ func (s *Server) newAdminTLSPoliciesData(ctx context.Context, t i18n.Messages, s
 		s.logger.Error("admin_list_tls_policies_failed", "error", err)
 		globalErr = t.ErrInternal
 	}
+	sortTLSPolicies(policies)
 
 	f := adminTLSPolicyForm{
 		Policy: "encrypt",

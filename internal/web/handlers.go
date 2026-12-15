@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -858,12 +859,14 @@ func (s *Server) newDashboardData(ctx context.Context, t i18n.Messages, sess *au
 		s.logger.Error("list_domains_failed", "error", err)
 		globalErr = t.ErrInternal
 	}
+	sortDomainStrings(domains)
 
 	aliases, aliasErr := s.store.ListUserAliasesByPrefix(ctx, acc.Username, acc.Domain, acc.Prefix)
 	if aliasErr != nil {
 		s.logger.Error("list_aliases_failed", "email", acc.Email(), "error", aliasErr)
 		globalErr = t.ErrInternal
 	}
+	sortAliases(aliases)
 
 	if selectedDomain == "" && len(domains) > 0 {
 		selectedDomain = domains[0]
@@ -931,6 +934,80 @@ func (s *Server) accountMaxAliases(acc *db.Account) int {
 		return 0
 	}
 	return acc.MaxAliases
+}
+
+func sortDomainStrings(domains []string) {
+	sort.Slice(domains, func(i, j int) bool {
+		li, lj := strings.ToLower(domains[i]), strings.ToLower(domains[j])
+		if li != lj {
+			return li < lj
+		}
+		return domains[i] < domains[j]
+	})
+}
+
+func sortDomainRecords(domains []db.Domain) {
+	sort.Slice(domains, func(i, j int) bool {
+		li, lj := strings.ToLower(domains[i].Domain), strings.ToLower(domains[j].Domain)
+		if li != lj {
+			return li < lj
+		}
+		if domains[i].Domain != domains[j].Domain {
+			return domains[i].Domain < domains[j].Domain
+		}
+		return domains[i].ID < domains[j].ID
+	})
+}
+
+func sortAccounts(accounts []db.Account) {
+	sort.Slice(accounts, func(i, j int) bool {
+		ui, uj := strings.ToLower(accounts[i].Username), strings.ToLower(accounts[j].Username)
+		if ui != uj {
+			return ui < uj
+		}
+		di, dj := strings.ToLower(accounts[i].Domain), strings.ToLower(accounts[j].Domain)
+		if di != dj {
+			return di < dj
+		}
+		return accounts[i].ID < accounts[j].ID
+	})
+}
+
+func sortAliases(aliases []db.Alias) {
+	sort.Slice(aliases, func(i, j int) bool {
+		sui, suj := strings.ToLower(aliases[i].SourceUsername), strings.ToLower(aliases[j].SourceUsername)
+		if sui != suj {
+			return sui < suj
+		}
+		sdi, sdj := strings.ToLower(aliases[i].SourceDomain), strings.ToLower(aliases[j].SourceDomain)
+		if sdi != sdj {
+			return sdi < sdj
+		}
+		dui, duj := strings.ToLower(aliases[i].DestinationUsername), strings.ToLower(aliases[j].DestinationUsername)
+		if dui != duj {
+			return dui < duj
+		}
+		ddi, ddj := strings.ToLower(aliases[i].DestinationDomain), strings.ToLower(aliases[j].DestinationDomain)
+		if ddi != ddj {
+			return ddi < ddj
+		}
+		return aliases[i].ID < aliases[j].ID
+	})
+}
+
+func sortTLSPolicies(policies []db.TLSPolicy) {
+	sort.Slice(policies, func(i, j int) bool {
+		bi := strings.ToLower(strings.TrimLeft(policies[i].Domain, "."))
+		bj := strings.ToLower(strings.TrimLeft(policies[j].Domain, "."))
+		if bi != bj {
+			return bi < bj
+		}
+		di, dj := strings.ToLower(policies[i].Domain), strings.ToLower(policies[j].Domain)
+		if di != dj {
+			return di < dj
+		}
+		return policies[i].ID < policies[j].ID
+	})
 }
 
 func (s *Server) renderLoginError(w http.ResponseWriter, r *http.Request, t i18n.Messages, status int, emailInput, errMsg string) {
