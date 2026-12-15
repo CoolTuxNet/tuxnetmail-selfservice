@@ -80,15 +80,16 @@ func (s *Server) handleAdminAccountsPage(w http.ResponseWriter, r *http.Request)
 				}
 			} else {
 				form = &adminAccountForm{
-					IsEdit:   true,
-					ID:       rec.ID,
-					Username: rec.Username,
-					Domain:   rec.Domain,
-					Quota:    strconv.Itoa(rec.Quota),
-					Prefix:   rec.Prefix,
-					Enabled:  rec.Enabled,
-					SendOnly: rec.SendOnly,
-					Admin:    rec.Admin,
+					IsEdit:     true,
+					ID:         rec.ID,
+					Username:   rec.Username,
+					Domain:     rec.Domain,
+					Quota:      strconv.Itoa(rec.Quota),
+					Prefix:     rec.Prefix,
+					MaxAliases: strconv.Itoa(rec.MaxAliases),
+					Enabled:    rec.Enabled,
+					SendOnly:   rec.SendOnly,
+					Admin:      rec.Admin,
 				}
 			}
 		}
@@ -154,6 +155,14 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	maxAliases, err := parseMaxAliasesInput(form.MaxAliases)
+	if err != nil {
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data.AdminFormError = t.ErrAdminMaxAliasesInvalid
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+
 	pw := r.FormValue("password")
 	confirmPw := r.FormValue("confirm_password")
 	if pwErr := s.validateAdminPassword(t, pw, confirmPw, true); pwErr != "" {
@@ -173,14 +182,15 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 	}
 
 	created, err := s.store.CreateAccount(r.Context(), db.Account{
-		Username: username,
-		Domain:   domain,
-		Password: hash,
-		Quota:    quota,
-		Enabled:  form.Enabled,
-		SendOnly: form.SendOnly,
-		Prefix:   prefix,
-		Admin:    form.Admin,
+		Username:   username,
+		Domain:     domain,
+		Password:   hash,
+		Quota:      quota,
+		Enabled:    form.Enabled,
+		SendOnly:   form.SendOnly,
+		Prefix:     prefix,
+		MaxAliases: maxAliases,
+		Admin:      form.Admin,
 	})
 	if err != nil {
 		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
@@ -202,6 +212,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 	s.logger.Info("admin_account_created",
 		"admin", acc.Email(),
 		"account", created.Email(),
+		"max_aliases", created.MaxAliases,
 		"is_admin", created.Admin,
 		"enabled", created.Enabled,
 	)
@@ -279,6 +290,14 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	maxAliases, err := parseMaxAliasesInput(form.MaxAliases)
+	if err != nil {
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data.AdminFormError = t.ErrAdminMaxAliasesInvalid
+		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
+		return
+	}
+
 	if accountID == acc.ID && (!form.Admin || !form.Enabled || (form.SendOnly && !s.cfg.AllowSendOnlyLogin)) {
 		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
 		data.AdminFormError = t.ErrAdminSelfLockout
@@ -308,15 +327,16 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 	}
 
 	updated, err := s.store.UpdateAccount(r.Context(), db.Account{
-		ID:       accountID,
-		Username: username,
-		Domain:   domain,
-		Password: newHash,
-		Quota:    quota,
-		Enabled:  form.Enabled,
-		SendOnly: form.SendOnly,
-		Prefix:   prefix,
-		Admin:    form.Admin,
+		ID:         accountID,
+		Username:   username,
+		Domain:     domain,
+		Password:   newHash,
+		Quota:      quota,
+		Enabled:    form.Enabled,
+		SendOnly:   form.SendOnly,
+		Prefix:     prefix,
+		MaxAliases: maxAliases,
+		Admin:      form.Admin,
 	}, updatePassword)
 	if err != nil {
 		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
@@ -359,6 +379,7 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 		"admin", acc.Email(),
 		"account_id", updated.ID,
 		"account", updated.Email(),
+		"max_aliases", updated.MaxAliases,
 		"password_changed", updatePassword,
 		"is_admin", updated.Admin,
 		"enabled", updated.Enabled,
@@ -994,6 +1015,9 @@ func (s *Server) handleAdminTLSPoliciesPage(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	if !s.requireTLSPoliciesTable(w, r, t, sess, acc) {
+		return
+	}
 
 	var form *adminTLSPolicyForm
 	status := http.StatusOK
@@ -1036,6 +1060,9 @@ func (s *Server) handleAdminTLSPoliciesPage(w http.ResponseWriter, r *http.Reque
 func (s *Server) handleAdminCreateTLSPolicy(w http.ResponseWriter, r *http.Request) {
 	sess, acc, t, ok := s.requireAdmin(w, r, true)
 	if !ok {
+		return
+	}
+	if !s.requireTLSPoliciesTable(w, r, t, sess, acc) {
 		return
 	}
 
@@ -1094,6 +1121,9 @@ func (s *Server) handleAdminCreateTLSPolicy(w http.ResponseWriter, r *http.Reque
 func (s *Server) handleAdminUpdateTLSPolicy(w http.ResponseWriter, r *http.Request) {
 	sess, acc, t, ok := s.requireAdmin(w, r, true)
 	if !ok {
+		return
+	}
+	if !s.requireTLSPoliciesTable(w, r, t, sess, acc) {
 		return
 	}
 
@@ -1171,6 +1201,9 @@ func (s *Server) handleAdminDeleteTLSPolicy(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	if !s.requireTLSPoliciesTable(w, r, t, sess, acc) {
+		return
+	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
@@ -1224,6 +1257,47 @@ func (s *Server) handleAdminDeleteTLSPolicy(w http.ResponseWriter, r *http.Reque
 
 // --- Admin View Data & Validation Helpers ---
 
+func (s *Server) hasTLSPoliciesTable(ctx context.Context) bool {
+	exists, err := s.store.HasTLSPoliciesTable(ctx)
+	if err != nil {
+		s.logger.Error("check_tls_policies_table_failed", "error", err)
+		return false
+	}
+	return exists
+}
+
+func (s *Server) requireTLSPoliciesTable(w http.ResponseWriter, r *http.Request, t i18n.Messages, sess *auth.Session, acc *db.Account) bool {
+	exists, err := s.store.HasTLSPoliciesTable(r.Context())
+	if err != nil {
+		s.logger.Error("check_tls_policies_table_failed", "admin", acc.Email(), "error", err)
+		s.render(w, s.adminTmpl, http.StatusInternalServerError, pageData{
+			PageTitle:                 t.AdminTitle,
+			CurrentPath:               "/admin/accounts",
+			IsAdminPage:               true,
+			T:                         t,
+			CSRFToken:                 sess.CSRFToken,
+			Account:                   acc,
+			GlobalError:               t.ErrInternal,
+			AdminTLSPoliciesAvailable: false,
+		})
+		return false
+	}
+	if !exists {
+		s.render(w, s.adminTmpl, http.StatusNotFound, pageData{
+			PageTitle:                 t.AdminTitle,
+			CurrentPath:               "/admin/accounts",
+			IsAdminPage:               true,
+			T:                         t,
+			CSRFToken:                 sess.CSRFToken,
+			Account:                   acc,
+			GlobalError:               t.ErrAdminTLSPoliciesUnavailable,
+			AdminTLSPoliciesAvailable: false,
+		})
+		return false
+	}
+	return true
+}
+
 func (s *Server) newAdminAccountsData(ctx context.Context, t i18n.Messages, sess *auth.Session, acc *db.Account, form *adminAccountForm) pageData {
 	var globalErr string
 	domains, err := s.store.ListDomains(ctx)
@@ -1237,10 +1311,12 @@ func (s *Server) newAdminAccountsData(ctx context.Context, t i18n.Messages, sess
 		globalErr = t.ErrInternal
 	}
 
+	defaultMax := s.defaultMaxUserAliases()
 	f := adminAccountForm{
-		Domain:  defaultDomainChoice(domains, acc.Domain),
-		Quota:   "2048",
-		Enabled: true,
+		Domain:     defaultDomainChoice(domains, acc.Domain),
+		Quota:      "2048",
+		MaxAliases: strconv.Itoa(defaultMax),
+		Enabled:    true,
 	}
 	if form != nil {
 		f = *form
@@ -1255,19 +1331,21 @@ func (s *Server) newAdminAccountsData(ctx context.Context, t i18n.Messages, sess
 	}
 
 	return pageData{
-		PageTitle:             t.AdminTitle + " — " + t.AdminTabAccounts,
-		CurrentPath:           "/admin/accounts",
-		IsAdminPage:           true,
-		T:                     t,
-		CSRFToken:             sess.CSRFToken,
-		Account:               acc,
-		GlobalError:           globalErr,
-		Domains:               domains,
-		PasswordMinLength:     s.cfg.PasswordMinLength,
-		AdminTab:              "accounts",
-		AdminPasswordHintText: pwHint,
-		AdminAccounts:         accounts,
-		AdminAccountForm:      f,
+		PageTitle:                 t.AdminTitle + " — " + t.AdminTabAccounts,
+		CurrentPath:               "/admin/accounts",
+		IsAdminPage:               true,
+		T:                         t,
+		CSRFToken:                 sess.CSRFToken,
+		Account:                   acc,
+		GlobalError:               globalErr,
+		Domains:                   domains,
+		PasswordMinLength:         s.cfg.PasswordMinLength,
+		AdminTab:                  "accounts",
+		AdminTLSPoliciesAvailable: s.hasTLSPoliciesTable(ctx),
+		AdminPasswordHintText:     pwHint,
+		AdminMaxAliasesHintText:   fmt.Sprintf(t.AdminAccountMaxAliasesHint, defaultMax),
+		AdminAccounts:             accounts,
+		AdminAccountForm:          f,
 	}
 }
 
@@ -1285,16 +1363,17 @@ func (s *Server) newAdminDomainsData(ctx context.Context, t i18n.Messages, sess 
 	}
 
 	return pageData{
-		PageTitle:       t.AdminTitle + " — " + t.AdminTabDomains,
-		CurrentPath:     "/admin/domains",
-		IsAdminPage:     true,
-		T:               t,
-		CSRFToken:       sess.CSRFToken,
-		Account:         acc,
-		GlobalError:     globalErr,
-		AdminTab:        "domains",
-		AdminDomains:    domains,
-		AdminDomainForm: f,
+		PageTitle:                 t.AdminTitle + " — " + t.AdminTabDomains,
+		CurrentPath:               "/admin/domains",
+		IsAdminPage:               true,
+		T:                         t,
+		CSRFToken:                 sess.CSRFToken,
+		Account:                   acc,
+		GlobalError:               globalErr,
+		AdminTab:                  "domains",
+		AdminTLSPoliciesAvailable: s.hasTLSPoliciesTable(ctx),
+		AdminDomains:              domains,
+		AdminDomainForm:           f,
 	}
 }
 
@@ -1325,17 +1404,18 @@ func (s *Server) newAdminAliasesData(ctx context.Context, t i18n.Messages, sess 
 	}
 
 	return pageData{
-		PageTitle:      t.AdminTitle + " — " + t.AdminTabAliases,
-		CurrentPath:    "/admin/aliases",
-		IsAdminPage:    true,
-		T:              t,
-		CSRFToken:      sess.CSRFToken,
-		Account:        acc,
-		GlobalError:    globalErr,
-		Domains:        domains,
-		AdminTab:       "aliases",
-		AdminAliases:   aliases,
-		AdminAliasForm: f,
+		PageTitle:                 t.AdminTitle + " — " + t.AdminTabAliases,
+		CurrentPath:               "/admin/aliases",
+		IsAdminPage:               true,
+		T:                         t,
+		CSRFToken:                 sess.CSRFToken,
+		Account:                   acc,
+		GlobalError:               globalErr,
+		Domains:                   domains,
+		AdminTab:                  "aliases",
+		AdminTLSPoliciesAvailable: s.hasTLSPoliciesTable(ctx),
+		AdminAliases:              aliases,
+		AdminAliasForm:            f,
 	}
 }
 
@@ -1358,17 +1438,18 @@ func (s *Server) newAdminTLSPoliciesData(ctx context.Context, t i18n.Messages, s
 	}
 
 	return pageData{
-		PageTitle:             t.AdminTitle + " — " + t.AdminTabTLSPolicies,
-		CurrentPath:           "/admin/tlspolicies",
-		IsAdminPage:           true,
-		T:                     t,
-		CSRFToken:             sess.CSRFToken,
-		Account:               acc,
-		GlobalError:           globalErr,
-		AdminTab:              "tlspolicies",
-		AdminTLSPolicies:      policies,
-		AdminTLSPolicyOptions: db.ValidTLSPolicies,
-		AdminTLSPolicyForm:    f,
+		PageTitle:                 t.AdminTitle + " — " + t.AdminTabTLSPolicies,
+		CurrentPath:               "/admin/tlspolicies",
+		IsAdminPage:               true,
+		T:                         t,
+		CSRFToken:                 sess.CSRFToken,
+		Account:                   acc,
+		GlobalError:               globalErr,
+		AdminTab:                  "tlspolicies",
+		AdminTLSPoliciesAvailable: true,
+		AdminTLSPolicies:          policies,
+		AdminTLSPolicyOptions:     db.ValidTLSPolicies,
+		AdminTLSPolicyForm:        f,
 	}
 }
 
@@ -1440,15 +1521,16 @@ func validateAdminAliasForm(t i18n.Messages, form adminAliasForm) (db.Alias, str
 
 func readAdminAccountForm(r *http.Request, isEdit bool, id int64) adminAccountForm {
 	return adminAccountForm{
-		IsEdit:   isEdit,
-		ID:       id,
-		Username: strings.TrimSpace(r.FormValue("username")),
-		Domain:   strings.ToLower(strings.TrimSpace(r.FormValue("domain"))),
-		Quota:    strings.TrimSpace(r.FormValue("quota")),
-		Prefix:   strings.TrimSpace(r.FormValue("prefix")),
-		Enabled:  parseFormCheckbox(r, "enabled"),
-		SendOnly: parseFormCheckbox(r, "sendonly"),
-		Admin:    parseFormCheckbox(r, "admin"),
+		IsEdit:     isEdit,
+		ID:         id,
+		Username:   strings.TrimSpace(r.FormValue("username")),
+		Domain:     strings.ToLower(strings.TrimSpace(r.FormValue("domain"))),
+		Quota:      strings.TrimSpace(r.FormValue("quota")),
+		Prefix:     strings.TrimSpace(r.FormValue("prefix")),
+		MaxAliases: strings.TrimSpace(r.FormValue("max_aliases")),
+		Enabled:    parseFormCheckbox(r, "enabled"),
+		SendOnly:   parseFormCheckbox(r, "sendonly"),
+		Admin:      parseFormCheckbox(r, "admin"),
 	}
 }
 
@@ -1500,6 +1582,17 @@ func parseQuotaInput(raw string) (int, error) {
 		return 0, db.ErrInvalidQuota
 	}
 	if err := db.ValidateQuota(n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+func parseMaxAliasesInput(raw string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, db.ErrInvalidMaxAliases
+	}
+	if err := db.ValidateMaxAliases(n); err != nil {
 		return 0, err
 	}
 	return n, nil

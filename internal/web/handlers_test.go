@@ -30,15 +30,16 @@ type createdAlias struct {
 }
 
 type mockStore struct {
-	accounts         map[string]*db.Account
-	domains          []string
-	domainRecords    []db.Domain
-	aliases          []createdAlias
-	tlsPolicies      []db.TLSPolicy
-	nextAccountID    int64
-	nextDomainID     int64
-	nextAliasID      int64
-	nextTLSPolicyID  int64
+	accounts           map[string]*db.Account
+	domains            []string
+	domainRecords      []db.Domain
+	aliases            []createdAlias
+	tlsPolicies        []db.TLSPolicy
+	tlsPoliciesMissing bool
+	nextAccountID      int64
+	nextDomainID       int64
+	nextAliasID        int64
+	nextTLSPolicyID    int64
 }
 
 func (m *mockStore) ensureDomainRecords() {
@@ -168,16 +169,26 @@ func (m *mockStore) ListUserAliasesByPrefix(_ context.Context, destUsername, des
 	return out, nil
 }
 
-func (m *mockStore) CreateAlias(_ context.Context, sourceUsername, sourceDomain, destUsername, destDomain string) error {
-	validDomain := false
-	for _, d := range m.domains {
-		if d == sourceDomain {
-			validDomain = true
-			break
-		}
-	}
-	if !validDomain {
+func (m *mockStore) CreateAlias(_ context.Context, sourceUsername, sourceDomain, destUsername, destDomain, prefix string, maxAliases int) error {
+	if _, validDomain := m.resolveDomain(sourceDomain); !validDomain {
 		return db.ErrDomainNotFound
+	}
+	if maxAliases <= 0 {
+		return db.ErrAliasLimitReached
+	}
+	cleanPrefix := strings.ToLower(strings.TrimSpace(prefix))
+	count := 0
+	for _, a := range m.aliases {
+		if !strings.EqualFold(a.destUser, destUsername) || !strings.EqualFold(a.destDom, destDomain) {
+			continue
+		}
+		if cleanPrefix != "" && !strings.HasPrefix(strings.ToLower(a.sourceUser), cleanPrefix) {
+			continue
+		}
+		count++
+	}
+	if count >= maxAliases {
+		return db.ErrAliasLimitReached
 	}
 	for _, a := range m.aliases {
 		if strings.EqualFold(a.sourceUser, sourceUsername) && strings.EqualFold(a.sourceDom, sourceDomain) {
@@ -187,8 +198,19 @@ func (m *mockStore) CreateAlias(_ context.Context, sourceUsername, sourceDomain,
 			return db.ErrAliasConflict
 		}
 	}
+	if m.nextAliasID == 0 {
+		var maxID int64
+		for _, a := range m.aliases {
+			if a.id > maxID {
+				maxID = a.id
+			}
+		}
+		m.nextAliasID = maxID + 1
+	}
+	id := m.nextAliasID
+	m.nextAliasID++
 	m.aliases = append(m.aliases, createdAlias{
-		id:         int64(len(m.aliases) + 1),
+		id:         id,
 		sourceUser: sourceUsername,
 		sourceDom:  sourceDomain,
 		destUser:   destUsername,
@@ -610,6 +632,10 @@ func (m *mockStore) DeleteAdminAlias(_ context.Context, id int64) (*db.Alias, er
 	return nil, db.ErrAliasNotFound
 }
 
+func (m *mockStore) HasTLSPoliciesTable(_ context.Context) (bool, error) {
+	return !m.tlsPoliciesMissing, nil
+}
+
 func (m *mockStore) ListTLSPolicies(_ context.Context) ([]db.TLSPolicy, error) {
 	out := append([]db.TLSPolicy(nil), m.tlsPolicies...)
 	sort.Slice(out, func(i, j int) bool {
@@ -702,6 +728,7 @@ func newTestServer(t *testing.T, store *mockStore) *Server {
 		DBTableAccount:       "account",
 		DBTableAliases:       "aliases",
 		DBTableDomain:        "domain",
+		DBTableTLSPolicies:   "tlspolicies",
 		PasswordScheme:       auth.SchemeSHA512Crypt,
 		PasswordRounds:       1000, // fast for unit tests
 		PasswordMinLength:    12,
@@ -711,6 +738,7 @@ func newTestServer(t *testing.T, store *mockStore) *Server {
 		TrustProxyHeaders:    false,
 		AllowSendOnlyLogin:   false,
 		RequireAliasPrefix:   true,
+		MaxUserAliases:       config.DefaultMaxUserAliases,
 		TOTPIssuer:           "TuxNet-Mail",
 		LoginRateLimitMax:    20,
 		LoginRateLimitWindow: time.Minute,
@@ -765,6 +793,7 @@ func TestEndToEndLoginAliasAndPasswordChange(t *testing.T) {
 				Enabled:    true,
 				SendOnly:   false,
 				Prefix:     "cf-",
+				MaxAliases: 20,
 				TOTPSecret: claraTOTPSecret,
 			},
 			"system_client@example.net": {
@@ -1081,5 +1110,265 @@ func TestEndToEndLoginAliasAndPasswordChange(t *testing.T) {
 	handler.ServeHTTP(recOldSess, reqOldSess)
 	if recOldSess.Code != http.StatusSeeOther || recOldSess.Header().Get("Location") != "/login" {
 		t.Fatalf("expected old session to redirect to /login after password change, got %d -> %q", recOldSess.Code, recOldSess.Header().Get("Location"))
+	}
+}
+
+func TestSelfServiceAliasMaxLimit20(t *testing.T) {
+	hasher := auth.NewHasher(auth.SchemeSHA512Crypt, 1000)
+	pwHash, err := hasher.Hash("LimitPass!2026")
+	if err != nil {
+		t.Fatalf("Hash failed: %v", err)
+	}
+
+	const totpSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+	var seeded []createdAlias
+	// Seed 19 prefixed aliases for Clara (including one disabled alias to verify
+	// inactive aliases still count toward the 20-alias limit).
+	for i := 1; i <= 19; i++ {
+		seeded = append(seeded, createdAlias{
+			id:         int64(i),
+			sourceUser: "cf-alias" + strconv.Itoa(i),
+			sourceDom:  "example.net",
+			destUser:   "clara.fischer",
+			destDom:    "example.net",
+			enabled:    i != 19,
+		})
+	}
+	// Seed unprefixed admin-assigned aliases for Clara and aliases for another user;
+	// none of these should reduce Clara's 20 self-service alias slots.
+	seeded = append(seeded,
+		createdAlias{id: 100, sourceUser: "ticket", sourceDom: "example.net", destUser: "clara.fischer", destDom: "example.net", enabled: true},
+		createdAlias{id: 101, sourceUser: "newsletter", sourceDom: "example.net", destUser: "clara.fischer", destDom: "example.net", enabled: true},
+		createdAlias{id: 102, sourceUser: "am-other", sourceDom: "example.net", destUser: "alex.meier", destDom: "example.net", enabled: true},
+		createdAlias{id: 103, sourceUser: "cf-other", sourceDom: "example.net", destUser: "alex.meier", destDom: "example.net", enabled: true},
+	)
+
+	store := &mockStore{
+		accounts: map[string]*db.Account{
+			"clara.fischer@example.net": {
+				ID:         7,
+				Username:   "clara.fischer",
+				Domain:     "example.net",
+				Password:   pwHash,
+				Quota:      2048,
+				Enabled:    true,
+				Prefix:     "cf-",
+				MaxAliases: 20,
+				TOTPSecret: totpSecret,
+			},
+		},
+		domains: []string{"example.net"},
+		aliases: seeded,
+	}
+
+	srv := newTestServer(t, store)
+	// Verify zero config cleanly falls back to default 20.
+	srv.cfg.MaxUserAliases = 0
+	if got := srv.defaultMaxUserAliases(); got != 20 {
+		t.Fatalf("defaultMaxUserAliases() = %d, want 20", got)
+	}
+	handler := srv.Handler()
+
+	sessCookie, csrf := loginTestUser(t, handler, "clara.fischer@example.net", "LimitPass!2026", totpSecret)
+
+	// 1. At 19/20, dashboard shows 19 / 20 and keeps create form visible.
+	req19 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req19.Header.Set("Accept-Language", "en")
+	req19.AddCookie(sessCookie)
+	rec19 := httptest.NewRecorder()
+	handler.ServeHTTP(rec19, req19)
+	if rec19.Code != http.StatusOK {
+		t.Fatalf("GET / at 19 aliases status = %d, want 200", rec19.Code)
+	}
+	body19 := rec19.Body.String()
+	if !strings.Contains(body19, `<span class="count-badge">19 / 20</span>`) {
+		t.Fatal("expected 19 / 20 alias count badge on dashboard")
+	}
+	if !strings.Contains(body19, `action="/aliases"`) {
+		t.Fatal("expected alias creation form when below 20-alias limit")
+	}
+
+	// 2. Creating the 20th alias succeeds.
+	form20 := url.Values{
+		"csrf_token": {csrf},
+		"domain":     {"example.net"},
+		"alias":      {"alias20"},
+	}
+	reqCreate20 := httptest.NewRequest(http.MethodPost, "/aliases", strings.NewReader(form20.Encode()))
+	reqCreate20.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCreate20.AddCookie(sessCookie)
+	recCreate20 := httptest.NewRecorder()
+	handler.ServeHTTP(recCreate20, reqCreate20)
+	if recCreate20.Code != http.StatusSeeOther || recCreate20.Header().Get("Location") != "/" {
+		t.Fatalf("POST /aliases (20th) = %d -> %q, want 303 -> /", recCreate20.Code, recCreate20.Header().Get("Location"))
+	}
+
+	// 3. At 20/20, dashboard shows 20 / 20, hides create form, and displays limit notice.
+	req20 := httptest.NewRequest(http.MethodGet, "/", nil)
+	req20.Header.Set("Accept-Language", "en")
+	req20.AddCookie(sessCookie)
+	rec20 := httptest.NewRecorder()
+	handler.ServeHTTP(rec20, req20)
+	if rec20.Code != http.StatusOK {
+		t.Fatalf("GET / at 20 aliases status = %d, want 200", rec20.Code)
+	}
+	body20 := rec20.Body.String()
+	if !strings.Contains(body20, `<span class="count-badge">20 / 20</span>`) {
+		t.Fatal("expected 20 / 20 alias count badge on dashboard")
+	}
+	if strings.Contains(body20, `action="/aliases"`) {
+		t.Fatal("did not expect alias creation form once 20-alias limit is reached")
+	}
+	if !strings.Contains(body20, "maximum of 20 aliases") {
+		t.Fatal("expected alias limit reached notice on dashboard")
+	}
+
+	// 4. Direct POST /aliases for a 21st alias is rejected with 409 Conflict.
+	totalBefore := len(store.aliases)
+	form21 := url.Values{
+		"csrf_token": {csrf},
+		"domain":     {"example.net"},
+		"alias":      {"alias21"},
+	}
+	reqCreate21 := httptest.NewRequest(http.MethodPost, "/aliases", strings.NewReader(form21.Encode()))
+	reqCreate21.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCreate21.Header.Set("Accept-Language", "en")
+	reqCreate21.AddCookie(sessCookie)
+	recCreate21 := httptest.NewRecorder()
+	handler.ServeHTTP(recCreate21, reqCreate21)
+	if recCreate21.Code != http.StatusConflict {
+		t.Fatalf("POST /aliases (21st) status = %d, want 409", recCreate21.Code)
+	}
+	if !strings.Contains(recCreate21.Body.String(), "maximum limit of 20 aliases") {
+		t.Fatal("expected localized alias limit error message on 409 response")
+	}
+	if len(store.aliases) != totalBefore {
+		t.Fatalf("store aliases mutated after hitting limit: got %d, want %d", len(store.aliases), totalBefore)
+	}
+
+	// 5. Deleting one alias drops count to 19/20 and allows creating alias21.
+	reqDel := httptest.NewRequest(http.MethodPost, "/aliases/1/delete", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqDel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDel.AddCookie(sessCookie)
+	recDel := httptest.NewRecorder()
+	handler.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusSeeOther {
+		t.Fatalf("POST /aliases/1/delete status = %d, want 303", recDel.Code)
+	}
+
+	reqRetry21 := httptest.NewRequest(http.MethodPost, "/aliases", strings.NewReader(form21.Encode()))
+	reqRetry21.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqRetry21.AddCookie(sessCookie)
+	recRetry21 := httptest.NewRecorder()
+	handler.ServeHTTP(recRetry21, reqRetry21)
+	if recRetry21.Code != http.StatusSeeOther || recRetry21.Header().Get("Location") != "/" {
+		t.Fatalf("POST /aliases after delete = %d -> %q, want 303 -> /", recRetry21.Code, recRetry21.Header().Get("Location"))
+	}
+}
+
+func TestPerUserCustomAliasLimitFromAccountColumn(t *testing.T) {
+	store, password := newAdminTestStore(t)
+	store.accounts["clara.fischer@example.net"].MaxAliases = 3
+	store.aliases = append(store.aliases, createdAlias{
+		id:         10,
+		sourceUser: "cf-second",
+		sourceDom:  "example.net",
+		destUser:   "clara.fischer",
+		destDom:    "example.net",
+		enabled:    true,
+	})
+
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+
+	adminCookie, adminCSRF := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
+	userCookie, userCSRF := loginTestUser(t, handler, "clara.fischer@example.net", password, testUserTOTPSecret)
+
+	// 1. Clara has 2 prefixed aliases and individual max_aliases=3.
+	reqDash := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqDash.Header.Set("Accept-Language", "en")
+	reqDash.AddCookie(userCookie)
+	recDash := httptest.NewRecorder()
+	handler.ServeHTTP(recDash, reqDash)
+	if recDash.Code != http.StatusOK || !strings.Contains(recDash.Body.String(), `<span class="count-badge">2 / 3</span>`) {
+		t.Fatalf("expected 2 / 3 badge for Clara (status=%d)", recDash.Code)
+	}
+
+	// 2. Creating 3rd alias succeeds; creating 4th fails with 409 Conflict.
+	createAlias := func(suffix string) *httptest.ResponseRecorder {
+		form := url.Values{
+			"csrf_token": {userCSRF},
+			"domain":     {"example.net"},
+			"alias":      {suffix},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/aliases", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept-Language", "en")
+		req.AddCookie(userCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec3 := createAlias("third"); rec3.Code != http.StatusSeeOther {
+		t.Fatalf("3rd alias status = %d, want 303", rec3.Code)
+	}
+	rec4 := createAlias("fourth")
+	if rec4.Code != http.StatusConflict || !strings.Contains(rec4.Body.String(), "maximum limit of 3 aliases") {
+		t.Fatalf("4th alias status = %d, want 409 with limit-3 error", rec4.Code)
+	}
+
+	// 3. Admin raises Clara's individual max_aliases to 5 -> 4th alias now succeeds.
+	updateClaraLimit := func(limit string) {
+		form := url.Values{
+			"csrf_token":  {adminCSRF},
+			"username":    {"clara.fischer"},
+			"domain":      {"example.net"},
+			"quota":       {"2048"},
+			"prefix":      {"cf-"},
+			"max_aliases": {limit},
+			"enabled":     {"true"},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/admin/accounts/7/update", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(adminCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("admin update max_aliases=%s status = %d, want 303", limit, rec.Code)
+		}
+	}
+
+	updateClaraLimit("5")
+	if store.accounts["clara.fischer@example.net"].MaxAliases != 5 {
+		t.Fatalf("expected stored MaxAliases=5, got %d", store.accounts["clara.fischer@example.net"].MaxAliases)
+	}
+
+	reqDash5 := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqDash5.Header.Set("Accept-Language", "en")
+	reqDash5.AddCookie(userCookie)
+	recDash5 := httptest.NewRecorder()
+	handler.ServeHTTP(recDash5, reqDash5)
+	if !strings.Contains(recDash5.Body.String(), `<span class="count-badge">3 / 5</span>`) || !strings.Contains(recDash5.Body.String(), `action="/aliases"`) {
+		t.Fatal("expected 3 / 5 badge and visible form after admin raised max_aliases to 5")
+	}
+	if rec4After := createAlias("fourth"); rec4After.Code != http.StatusSeeOther {
+		t.Fatalf("4th alias after raising limit status = %d, want 303", rec4After.Code)
+	}
+
+	// 4. Admin sets Clara's max_aliases to 0 -> creation is disabled and rejected with 409.
+	updateClaraLimit("0")
+	reqDash0 := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqDash0.Header.Set("Accept-Language", "en")
+	reqDash0.AddCookie(userCookie)
+	recDash0 := httptest.NewRecorder()
+	handler.ServeHTTP(recDash0, reqDash0)
+	body0 := recDash0.Body.String()
+	if strings.Contains(body0, `action="/aliases"`) || !strings.Contains(body0, "limit: 0") {
+		t.Fatal("expected hidden create form and limit: 0 notice when max_aliases=0")
+	}
+	rec5 := createAlias("fifth")
+	if rec5.Code != http.StatusConflict || !strings.Contains(rec5.Body.String(), "limit: 0") {
+		t.Fatalf("POST /aliases with max_aliases=0 status = %d, want 409 with limit: 0 message", rec5.Code)
 	}
 }

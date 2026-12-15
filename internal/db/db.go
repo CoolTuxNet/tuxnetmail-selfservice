@@ -23,20 +23,28 @@ var (
 	ErrDomainNotFound  = errors.New("domain not found")
 	ErrDomainExists    = errors.New("domain already exists")
 	ErrDomainInUse     = errors.New("domain is still referenced by accounts or aliases")
-	ErrAliasExists     = errors.New("alias already exists")
-	ErrAliasConflict   = errors.New("alias address conflicts with an existing address")
-	ErrAliasNotFound   = errors.New("alias not found")
+	ErrAliasExists       = errors.New("alias already exists")
+	ErrAliasConflict     = errors.New("alias address conflicts with an existing address")
+	ErrAliasNotFound     = errors.New("alias not found")
+	ErrAliasLimitReached = errors.New("maximum alias limit reached")
 	ErrInvalidEmail    = errors.New("invalid email address")
 	ErrInvalidAlias    = errors.New("invalid alias local part")
 	ErrInvalidUsername = errors.New("invalid username")
 	ErrInvalidDomain   = errors.New("invalid domain name")
 	ErrInvalidPrefix     = errors.New("invalid alias prefix")
 	ErrInvalidQuota      = errors.New("invalid quota")
+	ErrInvalidMaxAliases = errors.New("invalid max aliases")
 	ErrTOTPAlreadySet    = errors.New("two-factor authentication is already configured")
 	ErrTLSPolicyNotFound = errors.New("TLS policy not found")
 	ErrTLSPolicyExists   = errors.New("TLS policy for domain already exists")
 	ErrInvalidTLSPolicy  = errors.New("invalid TLS policy level")
 	ErrInvalidTLSParams  = errors.New("invalid TLS policy parameters")
+)
+
+// DefaultMaxAliases is the default per-user maximum number of self-service aliases.
+const (
+	DefaultMaxAliases    = 20
+	MaxAliasesUpperBound = 10000
 )
 
 // ValidTLSPolicies enumerates the Postfix smtp_tls_policy_maps security levels.
@@ -75,6 +83,7 @@ type Account struct {
 	Enabled     bool
 	SendOnly    bool
 	Prefix      string
+	MaxAliases  int
 	Admin       bool
 	TOTPSecret  string
 	TOTPEnabled bool
@@ -123,7 +132,7 @@ type Store interface {
 	SetAccountTOTPSecret(ctx context.Context, id int64, username, domain, totpSecret string) error
 	ListDomains(ctx context.Context) ([]string, error)
 	ListUserAliasesByPrefix(ctx context.Context, destUsername, destDomain, prefix string) ([]Alias, error)
-	CreateAlias(ctx context.Context, sourceUsername, sourceDomain, destUsername, destDomain string) error
+	CreateAlias(ctx context.Context, sourceUsername, sourceDomain, destUsername, destDomain, prefix string, maxAliases int) error
 	SetAliasEnabled(ctx context.Context, id int64, destUsername, destDomain, prefix string, enabled bool) (*Alias, error)
 	DeleteAlias(ctx context.Context, id int64, destUsername, destDomain, prefix string) (*Alias, error)
 
@@ -147,6 +156,7 @@ type Store interface {
 	UpdateAdminAlias(ctx context.Context, alias Alias) (*Alias, error)
 	DeleteAdminAlias(ctx context.Context, id int64) (*Alias, error)
 
+	HasTLSPoliciesTable(ctx context.Context) (bool, error)
 	ListTLSPolicies(ctx context.Context) ([]TLSPolicy, error)
 	GetTLSPolicyByID(ctx context.Context, id int64) (*TLSPolicy, error)
 	CreateTLSPolicy(ctx context.Context, p TLSPolicy) (*TLSPolicy, error)
@@ -156,11 +166,14 @@ type Store interface {
 
 // Repository implements Store backed by PostgreSQL via pgxpool.
 type Repository struct {
-	pool             *pgxpool.Pool
-	accountTable     string
-	aliasesTable     string
-	domainTable      string
-	tlsPoliciesTable string
+	pool                 *pgxpool.Pool
+	accountTable         string
+	aliasesTable         string
+	domainTable          string
+	tlsPoliciesTable     string
+	schemaName           string
+	tlsPoliciesTableName string
+	defaultMaxAliases    int
 }
 
 // NewRepository opens a PostgreSQL connection pool and verifies connectivity.
@@ -193,12 +206,36 @@ func NewRepository(ctx context.Context, connString string, tables TableNames) (*
 	}
 
 	return &Repository{
-		pool:             pool,
-		accountTable:     pgx.Identifier{tables.Schema, tables.Account}.Sanitize(),
-		aliasesTable:     pgx.Identifier{tables.Schema, tables.Aliases}.Sanitize(),
-		domainTable:      pgx.Identifier{tables.Schema, tables.Domain}.Sanitize(),
-		tlsPoliciesTable: pgx.Identifier{tables.Schema, tlsTableName}.Sanitize(),
+		pool:                 pool,
+		accountTable:         pgx.Identifier{tables.Schema, tables.Account}.Sanitize(),
+		aliasesTable:         pgx.Identifier{tables.Schema, tables.Aliases}.Sanitize(),
+		domainTable:          pgx.Identifier{tables.Schema, tables.Domain}.Sanitize(),
+		tlsPoliciesTable:     pgx.Identifier{tables.Schema, tlsTableName}.Sanitize(),
+		schemaName:           tables.Schema,
+		tlsPoliciesTableName: tlsTableName,
+		defaultMaxAliases:    DefaultMaxAliases,
 	}, nil
+}
+
+// SetDefaultMaxAliases configures the fallback per-user alias limit used when
+// an account row has a NULL max_aliases column.
+func (r *Repository) SetDefaultMaxAliases(limit int) {
+	if r != nil && limit >= 0 {
+		r.defaultMaxAliases = limit
+	}
+}
+
+func (r *Repository) resolveMaxAliases(v *int) int {
+	if v != nil {
+		if *v < 0 {
+			return 0
+		}
+		return *v
+	}
+	if r.defaultMaxAliases > 0 {
+		return r.defaultMaxAliases
+	}
+	return DefaultMaxAliases
 }
 
 // Close releases all pooled database connections.
@@ -216,13 +253,14 @@ func (r *Repository) Ping(ctx context.Context) error {
 // GetAccountByEmail looks up a mail account case-insensitively by username and domain.
 func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain string) (*Account, error) {
 	query := fmt.Sprintf(`
-		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, '')
+		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, ''), max_aliases
 		FROM %s
 		WHERE LOWER(username) = LOWER($1) AND LOWER(domain) = LOWER($2)
 		LIMIT 1
 	`, r.accountTable)
 
 	var acc Account
+	var maxAliases *int
 	err := r.pool.QueryRow(ctx, query, username, domain).Scan(
 		&acc.ID,
 		&acc.Username,
@@ -234,6 +272,7 @@ func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain str
 		&acc.Prefix,
 		&acc.Admin,
 		&acc.TOTPSecret,
+		&maxAliases,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -241,6 +280,7 @@ func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain str
 		}
 		return nil, fmt.Errorf("query account by email: %w", err)
 	}
+	acc.MaxAliases = r.resolveMaxAliases(maxAliases)
 	acc.TOTPSecret = strings.TrimSpace(acc.TOTPSecret)
 	acc.TOTPEnabled = acc.TOTPSecret != ""
 	return &acc, nil
@@ -249,13 +289,14 @@ func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain str
 // GetAccountByID looks up a mail account by its primary key and identity tuple.
 func (r *Repository) GetAccountByID(ctx context.Context, id int64, username, domain string) (*Account, error) {
 	query := fmt.Sprintf(`
-		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, '')
+		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, ''), max_aliases
 		FROM %s
 		WHERE id = $1 AND username = $2 AND domain = $3
 		LIMIT 1
 	`, r.accountTable)
 
 	var acc Account
+	var maxAliases *int
 	err := r.pool.QueryRow(ctx, query, id, username, domain).Scan(
 		&acc.ID,
 		&acc.Username,
@@ -267,6 +308,7 @@ func (r *Repository) GetAccountByID(ctx context.Context, id int64, username, dom
 		&acc.Prefix,
 		&acc.Admin,
 		&acc.TOTPSecret,
+		&maxAliases,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -274,6 +316,7 @@ func (r *Repository) GetAccountByID(ctx context.Context, id int64, username, dom
 		}
 		return nil, fmt.Errorf("query account by id: %w", err)
 	}
+	acc.MaxAliases = r.resolveMaxAliases(maxAliases)
 	acc.TOTPSecret = strings.TrimSpace(acc.TOTPSecret)
 	acc.TOTPEnabled = acc.TOTPSecret != ""
 	return &acc, nil
@@ -417,9 +460,10 @@ func (r *Repository) ListUserAliasesByPrefix(ctx context.Context, destUsername, 
 	return aliases, nil
 }
 
-// CreateAlias validates the target domain and checks for collisions before inserting
-// the enabled alias row inside a transaction.
-func (r *Repository) CreateAlias(ctx context.Context, sourceUsername, sourceDomain, destUsername, destDomain string) error {
+// CreateAlias validates the target domain, enforces the optional per-user alias
+// limit, and checks for collisions before inserting the enabled alias row inside
+// a transaction.
+func (r *Repository) CreateAlias(ctx context.Context, sourceUsername, sourceDomain, destUsername, destDomain, prefix string, maxAliases int) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
@@ -436,13 +480,51 @@ func (r *Repository) CreateAlias(ctx context.Context, sourceUsername, sourceDoma
 		return ErrDomainNotFound
 	}
 
-	// 2. Serialize concurrent alias creations for the same full address using a
+	// 2. Serialize concurrent alias creations per account and enforce the
+	// self-service maximum alias limit atomically inside the transaction.
+	if maxAliases <= 0 {
+		return ErrAliasLimitReached
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, aliasLimitLockKey(destUsername, destDomain)); err != nil {
+		return fmt.Errorf("acquire alias limit advisory lock: %w", err)
+	}
+
+	var count int
+	cleanPrefix := strings.TrimSpace(prefix)
+	if cleanPrefix != "" {
+		countQuery := fmt.Sprintf(`
+			SELECT COUNT(*)
+			FROM %s
+			WHERE LOWER(destination_username) = LOWER($1)
+			  AND LOWER(destination_domain) = LOWER($2)
+			  AND source_username IS NOT NULL
+			  AND LEFT(LOWER(source_username), CHAR_LENGTH($3)) = LOWER($3)
+		`, r.aliasesTable)
+		if err := tx.QueryRow(ctx, countQuery, destUsername, destDomain, cleanPrefix).Scan(&count); err != nil {
+			return fmt.Errorf("count user aliases: %w", err)
+		}
+	} else {
+		countQuery := fmt.Sprintf(`
+			SELECT COUNT(*)
+			FROM %s
+			WHERE LOWER(destination_username) = LOWER($1)
+			  AND LOWER(destination_domain) = LOWER($2)
+		`, r.aliasesTable)
+		if err := tx.QueryRow(ctx, countQuery, destUsername, destDomain).Scan(&count); err != nil {
+			return fmt.Errorf("count user aliases: %w", err)
+		}
+	}
+	if count >= maxAliases {
+		return ErrAliasLimitReached
+	}
+
+	// 3. Serialize concurrent alias creations for the same full address using a
 	// transaction-scoped PostgreSQL advisory lock (auto-released on commit/rollback).
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, aliasLockKey(sourceUsername, sourceDomain)); err != nil {
 		return fmt.Errorf("acquire alias advisory lock: %w", err)
 	}
 
-	// 3. Check whether this exact source address already exists as an account mailbox.
+	// 4. Check whether this exact source address already exists as an account mailbox.
 	var accountConflict bool
 	accountQuery := fmt.Sprintf(`
 		SELECT EXISTS (
@@ -572,7 +654,7 @@ func (r *Repository) DeleteAlias(ctx context.Context, id int64, destUsername, de
 // Password hashes and raw TOTP secrets are intentionally omitted.
 func (r *Repository) ListAccounts(ctx context.Context) ([]Account, error) {
 	query := fmt.Sprintf(`
-		SELECT id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> '')
+		SELECT id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 		FROM %s
 		ORDER BY domain ASC, username ASC, id ASC
 	`, r.accountTable)
@@ -586,6 +668,7 @@ func (r *Repository) ListAccounts(ctx context.Context) ([]Account, error) {
 	var accounts []Account
 	for rows.Next() {
 		var acc Account
+		var maxAliases *int
 		if err := rows.Scan(
 			&acc.ID,
 			&acc.Username,
@@ -596,9 +679,11 @@ func (r *Repository) ListAccounts(ctx context.Context) ([]Account, error) {
 			&acc.Prefix,
 			&acc.Admin,
 			&acc.TOTPEnabled,
+			&maxAliases,
 		); err != nil {
 			return nil, fmt.Errorf("scan account: %w", err)
 		}
+		acc.MaxAliases = r.resolveMaxAliases(maxAliases)
 		accounts = append(accounts, acc)
 	}
 	if err := rows.Err(); err != nil {
@@ -614,13 +699,14 @@ func (r *Repository) GetAccountRecordByID(ctx context.Context, id int64) (*Accou
 		return nil, ErrAccountNotFound
 	}
 	query := fmt.Sprintf(`
-		SELECT id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> '')
+		SELECT id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 		FROM %s
 		WHERE id = $1
 		LIMIT 1
 	`, r.accountTable)
 
 	var acc Account
+	var maxAliases *int
 	err := r.pool.QueryRow(ctx, query, id).Scan(
 		&acc.ID,
 		&acc.Username,
@@ -631,6 +717,7 @@ func (r *Repository) GetAccountRecordByID(ctx context.Context, id int64) (*Accou
 		&acc.Prefix,
 		&acc.Admin,
 		&acc.TOTPEnabled,
+		&maxAliases,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -638,6 +725,7 @@ func (r *Repository) GetAccountRecordByID(ctx context.Context, id int64) (*Accou
 		}
 		return nil, fmt.Errorf("query account record by id: %w", err)
 	}
+	acc.MaxAliases = r.resolveMaxAliases(maxAliases)
 	return &acc, nil
 }
 
@@ -670,12 +758,13 @@ func (r *Repository) CreateAccount(ctx context.Context, acc Account) (*Account, 
 	}
 
 	insertQuery := fmt.Sprintf(`
-		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, admin)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> '')
+		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 	`, r.accountTable)
 
 	var created Account
+	var maxAliases *int
 	err = tx.QueryRow(ctx, insertQuery,
 		acc.Username,
 		canonicalDomain,
@@ -684,6 +773,7 @@ func (r *Repository) CreateAccount(ctx context.Context, acc Account) (*Account, 
 		acc.Enabled,
 		acc.SendOnly,
 		acc.Prefix,
+		acc.MaxAliases,
 		acc.Admin,
 	).Scan(
 		&created.ID,
@@ -695,6 +785,7 @@ func (r *Repository) CreateAccount(ctx context.Context, acc Account) (*Account, 
 		&created.Prefix,
 		&created.Admin,
 		&created.TOTPEnabled,
+		&maxAliases,
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -708,6 +799,7 @@ func (r *Repository) CreateAccount(ctx context.Context, acc Account) (*Account, 
 		}
 		return nil, fmt.Errorf("insert account: %w", err)
 	}
+	created.MaxAliases = r.resolveMaxAliases(maxAliases)
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit create account transaction: %w", err)
@@ -748,12 +840,13 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 	}
 
 	var updated Account
+	var maxAliases *int
 	if updatePassword {
 		query := fmt.Sprintf(`
 			UPDATE %s
-			SET username = $1, domain = $2, password = $3, quota = $4, enabled = $5, sendonly = $6, prefix = $7, admin = $8
-			WHERE id = $9
-			RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> '')
+			SET username = $1, domain = $2, password = $3, quota = $4, enabled = $5, sendonly = $6, prefix = $7, max_aliases = $8, admin = $9
+			WHERE id = $10
+			RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 		`, r.accountTable)
 		err = tx.QueryRow(ctx, query,
 			acc.Username,
@@ -763,6 +856,7 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 			acc.Enabled,
 			acc.SendOnly,
 			acc.Prefix,
+			acc.MaxAliases,
 			acc.Admin,
 			acc.ID,
 		).Scan(
@@ -775,13 +869,14 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 			&updated.Prefix,
 			&updated.Admin,
 			&updated.TOTPEnabled,
+			&maxAliases,
 		)
 	} else {
 		query := fmt.Sprintf(`
 			UPDATE %s
-			SET username = $1, domain = $2, quota = $3, enabled = $4, sendonly = $5, prefix = $6, admin = $7
-			WHERE id = $8
-			RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> '')
+			SET username = $1, domain = $2, quota = $3, enabled = $4, sendonly = $5, prefix = $6, max_aliases = $7, admin = $8
+			WHERE id = $9
+			RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 		`, r.accountTable)
 		err = tx.QueryRow(ctx, query,
 			acc.Username,
@@ -790,6 +885,7 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 			acc.Enabled,
 			acc.SendOnly,
 			acc.Prefix,
+			acc.MaxAliases,
 			acc.Admin,
 			acc.ID,
 		).Scan(
@@ -802,6 +898,7 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 			&updated.Prefix,
 			&updated.Admin,
 			&updated.TOTPEnabled,
+			&maxAliases,
 		)
 	}
 	if err != nil {
@@ -819,6 +916,7 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 		}
 		return nil, fmt.Errorf("update account: %w", err)
 	}
+	updated.MaxAliases = r.resolveMaxAliases(maxAliases)
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit update account transaction: %w", err)
@@ -834,10 +932,11 @@ func (r *Repository) DeleteAccount(ctx context.Context, id int64) (*Account, err
 	query := fmt.Sprintf(`
 		DELETE FROM %s
 		WHERE id = $1
-		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false)
+		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), max_aliases
 	`, r.accountTable)
 
 	var deleted Account
+	var maxAliases *int
 	err := r.pool.QueryRow(ctx, query, id).Scan(
 		&deleted.ID,
 		&deleted.Username,
@@ -847,6 +946,7 @@ func (r *Repository) DeleteAccount(ctx context.Context, id int64) (*Account, err
 		&deleted.SendOnly,
 		&deleted.Prefix,
 		&deleted.Admin,
+		&maxAliases,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -858,6 +958,7 @@ func (r *Repository) DeleteAccount(ctx context.Context, id int64) (*Account, err
 		}
 		return nil, fmt.Errorf("delete account: %w", err)
 	}
+	deleted.MaxAliases = r.resolveMaxAliases(maxAliases)
 	return &deleted, nil
 }
 
@@ -871,10 +972,11 @@ func (r *Repository) ResetAccountTOTP(ctx context.Context, id int64) (*Account, 
 		UPDATE %s
 		SET totp_secret = ''
 		WHERE id = $1
-		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> '')
+		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 	`, r.accountTable)
 
 	var updated Account
+	var maxAliases *int
 	err := r.pool.QueryRow(ctx, query, id).Scan(
 		&updated.ID,
 		&updated.Username,
@@ -885,6 +987,7 @@ func (r *Repository) ResetAccountTOTP(ctx context.Context, id int64) (*Account, 
 		&updated.Prefix,
 		&updated.Admin,
 		&updated.TOTPEnabled,
+		&maxAliases,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -892,6 +995,7 @@ func (r *Repository) ResetAccountTOTP(ctx context.Context, id int64) (*Account, 
 		}
 		return nil, fmt.Errorf("reset account totp: %w", err)
 	}
+	updated.MaxAliases = r.resolveMaxAliases(maxAliases)
 	return &updated, nil
 }
 
@@ -1369,6 +1473,27 @@ func (r *Repository) DeleteAdminAlias(ctx context.Context, id int64) (*Alias, er
 	return &deleted, nil
 }
 
+// HasTLSPoliciesTable verifies whether the configured TLS policies table exists
+// in PostgreSQL and is accessible to the current database role.
+func (r *Repository) HasTLSPoliciesTable(ctx context.Context) (bool, error) {
+	if r.schemaName == "" || r.tlsPoliciesTableName == "" {
+		return false, nil
+	}
+	const query = `
+		SELECT EXISTS (
+			SELECT 1
+			FROM information_schema.tables
+			WHERE table_schema = $1
+			  AND table_name = $2
+		)
+	`
+	var exists bool
+	if err := r.pool.QueryRow(ctx, query, r.schemaName, r.tlsPoliciesTableName).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check tls policies table existence: %w", err)
+	}
+	return exists, nil
+}
+
 // ListTLSPolicies returns all Postfix TLS policy entries sorted alphabetically by domain.
 func (r *Repository) ListTLSPolicies(ctx context.Context) ([]TLSPolicy, error) {
 	query := fmt.Sprintf(`
@@ -1663,6 +1788,14 @@ func ValidateQuota(quota int) error {
 	return nil
 }
 
+// ValidateMaxAliases verifies that a per-user self-service alias limit is in [0, MaxAliasesUpperBound].
+func ValidateMaxAliases(maxAliases int) error {
+	if maxAliases < 0 || maxAliases > MaxAliasesUpperBound {
+		return ErrInvalidMaxAliases
+	}
+	return nil
+}
+
 // ValidateTLSPolicyDomain normalizes and validates a Postfix TLS policy target domain.
 // An optional single leading dot (e.g. ".example.org") is permitted for subdomain matching.
 func ValidateTLSPolicyDomain(raw string) (string, error) {
@@ -1746,5 +1879,16 @@ func aliasLockKey(sourceUsername, sourceDomain string) int64 {
 	_, _ = h.Write([]byte(strings.ToLower(sourceUsername)))
 	_, _ = h.Write([]byte{'@'})
 	_, _ = h.Write([]byte(strings.ToLower(sourceDomain)))
+	return int64(h.Sum64())
+}
+
+// aliasLimitLockKey derives a deterministic, case-insensitive 64-bit advisory
+// lock key namespaced to per-user self-service alias quota enforcement.
+func aliasLimitLockKey(destUsername, destDomain string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("tuxnet-mail:alias-limit:"))
+	_, _ = h.Write([]byte(strings.ToLower(destUsername)))
+	_, _ = h.Write([]byte{'@'})
+	_, _ = h.Write([]byte(strings.ToLower(destDomain)))
 	return int64(h.Sum64())
 }

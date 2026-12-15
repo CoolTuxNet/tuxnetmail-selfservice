@@ -45,15 +45,16 @@ type Server struct {
 }
 
 type adminAccountForm struct {
-	IsEdit   bool
-	ID       int64
-	Username string
-	Domain   string
-	Quota    string
-	Prefix   string
-	Enabled  bool
-	SendOnly bool
-	Admin    bool
+	IsEdit     bool
+	ID         int64
+	Username   string
+	Domain     string
+	Quota      string
+	Prefix     string
+	MaxAliases string
+	Enabled    bool
+	SendOnly   bool
+	Admin      bool
 }
 
 type adminDomainForm struct {
@@ -101,13 +102,16 @@ type pageData struct {
 	TwoFAQRDataURI    template.URL
 
 	// Dashboard - Alias form state
-	Domains            []string
-	SelectedDomain     string
-	AliasInput         string
-	AliasMaxLength     int
-	AliasPrefixBlocked bool
-	AliasNotice        string
-	AliasError         string
+	Domains              []string
+	SelectedDomain       string
+	AliasInput           string
+	AliasMaxLength       int
+	AliasLimit           int
+	AliasLimitReached    bool
+	AliasLimitNoticeText string
+	AliasPrefixBlocked   bool
+	AliasNotice          string
+	AliasError           string
 
 	// Dashboard - Alias list state
 	Aliases               []db.Alias
@@ -123,10 +127,12 @@ type pageData struct {
 	PasswordError     string
 
 	// Admin section state
-	AdminTab              string
-	AdminFormError        string
-	AdminListError        string
-	AdminPasswordHintText string
+	AdminTab                  string
+	AdminTLSPoliciesAvailable bool
+	AdminFormError            string
+	AdminListError            string
+	AdminPasswordHintText     string
+	AdminMaxAliasesHintText   string
 	AdminAccounts         []db.Account
 	AdminDomains          []db.Domain
 	AdminAliases          []db.Alias
@@ -529,13 +535,21 @@ func (s *Server) handleCreateAlias(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = s.store.CreateAlias(r.Context(), fullSourceUsername, selectedDomain, acc.Username, acc.Domain)
+	maxAliases := s.accountMaxAliases(acc)
+	err = s.store.CreateAlias(r.Context(), fullSourceUsername, selectedDomain, acc.Username, acc.Domain, acc.Prefix, maxAliases)
 	if err != nil {
 		data := s.newDashboardData(r.Context(), t, sess, acc, selectedDomain, aliasSuffix)
 		switch {
 		case errors.Is(err, db.ErrDomainNotFound):
 			data.AliasError = t.ErrAliasDomainInvalid
 			s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
+		case errors.Is(err, db.ErrAliasLimitReached):
+			if maxAliases == 0 {
+				data.AliasError = t.AliasLimitZeroNotice
+			} else {
+				data.AliasError = fmt.Sprintf(t.ErrAliasLimitReached, maxAliases)
+			}
+			s.render(w, s.dashboardTmpl, http.StatusConflict, data)
 		case errors.Is(err, db.ErrAliasExists):
 			data.AliasError = t.ErrAliasExists
 			s.render(w, s.dashboardTmpl, http.StatusConflict, data)
@@ -867,11 +881,16 @@ func (s *Server) newDashboardData(ctx context.Context, t i18n.Messages, sess *au
 		maxAliasLen = 1
 	}
 
+	maxAliases := s.accountMaxAliases(acc)
 	aliasListSubtitle := t.AliasListNoPrefix
 	aliasListEmpty := t.AliasListNoPrefix
 	if trimmedPrefix != "" {
-		aliasListSubtitle = fmt.Sprintf(t.AliasListSubtitle, trimmedPrefix)
+		aliasListSubtitle = fmt.Sprintf(t.AliasListSubtitle, trimmedPrefix, maxAliases)
 		aliasListEmpty = fmt.Sprintf(t.AliasListEmpty, trimmedPrefix)
+	}
+	aliasLimitNotice := fmt.Sprintf(t.AliasLimitNotice, maxAliases)
+	if maxAliases == 0 {
+		aliasLimitNotice = t.AliasLimitZeroNotice
 	}
 
 	return pageData{
@@ -885,6 +904,9 @@ func (s *Server) newDashboardData(ctx context.Context, t i18n.Messages, sess *au
 		SelectedDomain:        selectedDomain,
 		AliasInput:            aliasInput,
 		AliasMaxLength:        maxAliasLen,
+		AliasLimit:            maxAliases,
+		AliasLimitReached:     maxAliases == 0 || (trimmedPrefix != "" && len(aliases) >= maxAliases),
+		AliasLimitNoticeText:  aliasLimitNotice,
 		AliasPrefixBlocked:    s.cfg.RequireAliasPrefix && trimmedPrefix == "",
 		Aliases:               aliases,
 		AliasListSubtitleText: aliasListSubtitle,
@@ -892,6 +914,23 @@ func (s *Server) newDashboardData(ctx context.Context, t i18n.Messages, sess *au
 		PasswordMinLength:     s.cfg.PasswordMinLength,
 		PasswordHintText:      fmt.Sprintf(t.PasswordHint, s.cfg.PasswordMinLength),
 	}
+}
+
+func (s *Server) defaultMaxUserAliases() int {
+	if s.cfg.MaxUserAliases > 0 {
+		return s.cfg.MaxUserAliases
+	}
+	return config.DefaultMaxUserAliases
+}
+
+func (s *Server) accountMaxAliases(acc *db.Account) int {
+	if acc == nil {
+		return s.defaultMaxUserAliases()
+	}
+	if acc.MaxAliases < 0 {
+		return 0
+	}
+	return acc.MaxAliases
 }
 
 func (s *Server) renderLoginError(w http.ResponseWriter, r *http.Request, t i18n.Messages, status int, emailInput, errMsg string) {

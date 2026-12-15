@@ -167,6 +167,10 @@
           "type": "string",
           "description": "Domain table name in DB_SCHEMA (default: domain)"
         },
+        "DB_TABLE_TLSPOLICIES": {
+          "type": "string",
+          "description": "Optional TLS policy table name in DB_SCHEMA (default: tlspolicies; admin tab is shown only when the table exists)"
+        },
         "PASSWORD_SCHEME": {
           "type": "string",
           "enum": [
@@ -222,6 +226,13 @@
             "boolean"
           ],
           "description": "Require non-empty account.prefix before allowing alias creation (true/false)"
+        },
+        "MAX_USER_ALIASES": {
+          "type": [
+            "string",
+            "integer"
+          ],
+          "description": "Default maximum number of self-service aliases per user (1-10000, default: 20; overridable per account via accounts.max_aliases)"
         },
         "LOGIN_RATE_LIMIT_MAX": {
           "type": [

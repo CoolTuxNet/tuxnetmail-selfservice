@@ -52,6 +52,8 @@ type Messages struct {
 	AliasPrefixHint       string
 	AliasNoPrefixNotice   string
 	AliasNoDomainsNotice  string
+	AliasLimitNotice      string
+	AliasLimitZeroNotice  string
 	AliasDestinationNote  string
 	AliasSubmitButton     string
 	ErrAliasInvalid       string
@@ -59,6 +61,7 @@ type Messages struct {
 	ErrAliasExists        string
 	ErrAliasConflict      string
 	ErrAliasPrefixMissing string
+	ErrAliasLimitReached  string
 	SuccessAliasCreated   string
 
 	// Dashboard - Alias list section
@@ -121,9 +124,10 @@ type Messages struct {
 	NoticeTwoFASelfReset string
 
 	// Admin - Shared
-	AdminTitle        string
-	AdminSubtitle     string
-	AdminTabAccounts    string
+	AdminTitle           string
+	AdminSubtitle        string
+	AdminSubtitleWithTLS string
+	AdminTabAccounts     string
 	AdminTabDomains     string
 	AdminTabAliases     string
 	AdminTabTLSPolicies string
@@ -151,6 +155,8 @@ type Messages struct {
 	AdminAccountPrefixLabel          string
 	AdminAccountPrefixPlaceholder    string
 	AdminAccountPrefixHint           string
+	AdminAccountMaxAliasesLabel      string
+	AdminAccountMaxAliasesHint       string
 	AdminAccountEnabledLabel         string
 	AdminAccountSendOnlyLabel        string
 	AdminAccountAdminLabel           string
@@ -158,6 +164,7 @@ type Messages struct {
 	AdminAccountColEmail             string
 	AdminAccountColQuota             string
 	AdminAccountColPrefix            string
+	AdminAccountColMaxAliases        string
 	AdminAccountColFlags             string
 	AdminAccountBadgeEnabled         string
 	AdminAccountBadgeDisabled        string
@@ -175,6 +182,7 @@ type Messages struct {
 	ErrAdminUsernameInvalid          string
 	ErrAdminPrefixInvalid            string
 	ErrAdminQuotaInvalid             string
+	ErrAdminMaxAliasesInvalid        string
 	ErrAdminSelfDelete               string
 	ErrAdminSelfLockout              string
 	SuccessAdminAccountCreated       string
@@ -247,9 +255,10 @@ type Messages struct {
 	ErrAdminTLSPolicyDomainInvalid string
 	ErrAdminTLSPolicyLevelInvalid string
 	ErrAdminTLSPolicyParamsInvalid string
-	ErrAdminTLSPolicyExists       string
-	ErrAdminTLSPolicyNotFound     string
-	SuccessAdminTLSPolicyCreated  string
+	ErrAdminTLSPolicyExists        string
+	ErrAdminTLSPolicyNotFound      string
+	ErrAdminTLSPoliciesUnavailable string
+	SuccessAdminTLSPolicyCreated   string
 	SuccessAdminTLSPolicyUpdated  string
 	SuccessAdminTLSPolicyDeleted  string
 }
@@ -293,6 +302,8 @@ var catalogs = map[string]Messages{
 		AliasPrefixHint:       "Dein persönliches Präfix wird automatisch vorangestellt. Erlaubt sind Kleinbuchstaben (a–z), Ziffern (0–9), Punkt, Unterstrich und Bindestrich.",
 		AliasNoPrefixNotice:   "Für dieses Konto ist kein Alias-Präfix hinterlegt. Das Anlegen von Aliasen ist deaktiviert.",
 		AliasNoDomainsNotice:  "Derzeit sind keine Domains in der Datenbank verfügbar.",
+		AliasLimitNotice:      "Du hast das Maximum von %d Aliasen erreicht. Lösche einen bestehenden Alias, um einen neuen anzulegen.",
+		AliasLimitZeroNotice:  "Für dieses Konto ist das Anlegen neuer Aliase deaktiviert (Limit: 0).",
 		AliasDestinationNote:  "E-Mails an diesen Alias werden zugestellt an",
 		AliasSubmitButton:     "Alias anlegen",
 		ErrAliasInvalid:       "Ungültiger Alias. Bitte verwende nur a–z, 0–9, Punkt, Unterstrich oder Bindestrich (kein Punkt am Anfang/Ende, kein „..“, maximal 64 Zeichen inkl. Präfix).",
@@ -300,10 +311,11 @@ var catalogs = map[string]Messages{
 		ErrAliasExists:        "Dieser Alias existiert bereits für dein Postfach.",
 		ErrAliasConflict:      "Diese Alias-Adresse ist bereits vergeben.",
 		ErrAliasPrefixMissing: "Für dieses Konto ist kein Alias-Präfix konfiguriert.",
+		ErrAliasLimitReached:  "Das Maximum von %d Aliasen pro Benutzer wurde erreicht. Bitte lösche zuerst einen bestehenden Alias.",
 		SuccessAliasCreated:   "Der Alias %s wurde erfolgreich angelegt und aktiviert.",
 
 		AliasListTitle:      "Deine Aliase",
-		AliasListSubtitle:   "Angezeigt werden ausschließlich Aliase mit deinem Präfix „%s“.",
+		AliasListSubtitle:   "Angezeigt werden ausschließlich Aliase mit deinem Präfix „%s“ (maximal %d Aliase).",
 		AliasListNoPrefix:   "Für dieses Konto ist kein Alias-Präfix hinterlegt.",
 		AliasListEmpty:      "Du hast noch keine Aliase mit dem Präfix „%s“ angelegt.",
 		AliasColAddress:         "Alias-Adresse",
@@ -358,9 +370,10 @@ var catalogs = map[string]Messages{
 		SuccessTwoFAEnabled:  "Die Zwei-Faktor-Authentifizierung wurde erfolgreich eingerichtet und aktiviert.",
 		NoticeTwoFASelfReset: "Deine Zwei-Faktor-Authentifizierung wurde zurückgesetzt. Bitte melde dich erneut an, um sie neu einzurichten.",
 
-		AdminTitle:          "Administration",
-		AdminSubtitle:       "Verwalte Konten, Domains, Aliase und TLS-Policies in der Mailserver-Datenbank.",
-		AdminTabAccounts:    "Konten",
+		AdminTitle:           "Administration",
+		AdminSubtitle:        "Verwalte Konten, Domains und Aliase in der Mailserver-Datenbank.",
+		AdminSubtitleWithTLS: "Verwalte Konten, Domains, Aliase und TLS-Policies in der Mailserver-Datenbank.",
+		AdminTabAccounts:     "Konten",
 		AdminTabDomains:     "Domains",
 		AdminTabAliases:     "Aliase",
 		AdminTabTLSPolicies: "TLS-Policies",
@@ -387,6 +400,8 @@ var catalogs = map[string]Messages{
 		AdminAccountPrefixLabel:          "Alias-Präfix",
 		AdminAccountPrefixPlaceholder:    "z. B. mm-",
 		AdminAccountPrefixHint:           "Optionales persönliches Präfix für Self-Service-Aliase (max. 32 Zeichen).",
+		AdminAccountMaxAliasesLabel:      "Max. Aliase",
+		AdminAccountMaxAliasesHint:       "Maximale Anzahl an Self-Service-Aliasen für dieses Konto (Standard: %d, 0 = keine neuen Aliase).",
 		AdminAccountEnabledLabel:         "Konto aktiv (enabled)",
 		AdminAccountSendOnlyLabel:        "Nur Versand (sendonly)",
 		AdminAccountAdminLabel:           "Administrator (admin)",
@@ -394,6 +409,7 @@ var catalogs = map[string]Messages{
 		AdminAccountColEmail:             "E-Mail-Adresse",
 		AdminAccountColQuota:             "Quota",
 		AdminAccountColPrefix:            "Präfix",
+		AdminAccountColMaxAliases:        "Max. Aliase",
 		AdminAccountColFlags:             "Status & Rollen",
 		AdminAccountBadgeEnabled:         "Aktiv",
 		AdminAccountBadgeDisabled:        "Inaktiv",
@@ -411,6 +427,7 @@ var catalogs = map[string]Messages{
 		ErrAdminUsernameInvalid:          "Ungültiger Benutzername. Erlaubt sind Kleinbuchstaben (a–z), Ziffern (0–9), Punkt, Unterstrich und Bindestrich (max. 64 Zeichen).",
 		ErrAdminPrefixInvalid:            "Ungültiges Präfix. Erlaubt sind Kleinbuchstaben (a–z), Ziffern (0–9), Punkt, Unterstrich und Bindestrich (max. 32 Zeichen, muss mit Buchstabe oder Ziffer beginnen).",
 		ErrAdminQuotaInvalid:             "Ungültige Quota. Bitte gib eine nicht-negative Ganzzahl ein.",
+		ErrAdminMaxAliasesInvalid:        "Ungültiges Alias-Limit. Bitte gib eine Ganzzahl zwischen 0 und 10000 ein.",
 		ErrAdminSelfDelete:               "Du kannst dein eigenes Administratorkonto nicht löschen.",
 		ErrAdminSelfLockout:              "Du kannst deinem eigenen Konto weder die Administratorrechte noch den aktiven Zugang entziehen.",
 		SuccessAdminAccountCreated:       "Das Konto %s wurde erfolgreich angelegt.",
@@ -482,6 +499,7 @@ var catalogs = map[string]Messages{
 		ErrAdminTLSPolicyParamsInvalid:  "Ungültige Parameter (max. 255 Zeichen, keine Steuerzeichen erlaubt).",
 		ErrAdminTLSPolicyExists:         "Für diese Domain existiert bereits eine TLS-Policy.",
 		ErrAdminTLSPolicyNotFound:       "Die ausgewählte TLS-Policy wurde nicht gefunden.",
+		ErrAdminTLSPoliciesUnavailable:  "Die Verwaltung der TLS-Policies ist nicht verfügbar, da die Tabelle „tlspolicies“ in der Datenbank nicht existiert.",
 		SuccessAdminTLSPolicyCreated:    "Die TLS-Policy für %s (%s) wurde erfolgreich angelegt.",
 		SuccessAdminTLSPolicyUpdated:    "Die TLS-Policy für %s (%s) wurde erfolgreich aktualisiert.",
 		SuccessAdminTLSPolicyDeleted:    "Die TLS-Policy für %s wurde gelöscht.",
@@ -524,6 +542,8 @@ var catalogs = map[string]Messages{
 		AliasPrefixHint:       "Your personal prefix is prepended automatically. Allowed characters: lowercase letters (a–z), digits (0–9), dot, underscore, and hyphen.",
 		AliasNoPrefixNotice:   "No alias prefix is configured for this account. Creating aliases is disabled.",
 		AliasNoDomainsNotice:  "No domains are currently available in the database.",
+		AliasLimitNotice:      "You have reached the maximum of %d aliases. Delete an existing alias before creating a new one.",
+		AliasLimitZeroNotice:  "Creating new aliases is disabled for this account (limit: 0).",
 		AliasDestinationNote:  "Emails sent to this alias will be delivered to",
 		AliasSubmitButton:     "Create alias",
 		ErrAliasInvalid:       "Invalid alias. Use only a–z, 0–9, dot, underscore, or hyphen (no leading/trailing dot, no \"..\", max 64 characters including prefix).",
@@ -531,10 +551,11 @@ var catalogs = map[string]Messages{
 		ErrAliasExists:        "This alias already exists for your mailbox.",
 		ErrAliasConflict:      "This alias address is already in use.",
 		ErrAliasPrefixMissing: "No alias prefix is configured for this account.",
+		ErrAliasLimitReached:  "The maximum limit of %d aliases per user has been reached. Please delete an existing alias first.",
 		SuccessAliasCreated:   "Alias %s has been created and enabled.",
 
 		AliasListTitle:      "Your aliases",
-		AliasListSubtitle:   "Showing only aliases starting with your prefix \"%s\".",
+		AliasListSubtitle:   "Showing only aliases starting with your prefix \"%s\" (maximum %d aliases).",
 		AliasListNoPrefix:   "No alias prefix is configured for this account.",
 		AliasListEmpty:      "You have not created any aliases with prefix \"%s\" yet.",
 		AliasColAddress:         "Alias address",
@@ -589,9 +610,10 @@ var catalogs = map[string]Messages{
 		SuccessTwoFAEnabled:  "Two-factor authentication has been set up and enabled.",
 		NoticeTwoFASelfReset: "Your two-factor authentication has been reset. Please sign in again to set it up.",
 
-		AdminTitle:          "Administration",
-		AdminSubtitle:       "Manage accounts, domains, aliases, and TLS policies in the mailserver database.",
-		AdminTabAccounts:    "Accounts",
+		AdminTitle:           "Administration",
+		AdminSubtitle:        "Manage accounts, domains, and aliases in the mailserver database.",
+		AdminSubtitleWithTLS: "Manage accounts, domains, aliases, and TLS policies in the mailserver database.",
+		AdminTabAccounts:     "Accounts",
 		AdminTabDomains:     "Domains",
 		AdminTabAliases:     "Aliases",
 		AdminTabTLSPolicies: "TLS Policies",
@@ -618,6 +640,8 @@ var catalogs = map[string]Messages{
 		AdminAccountPrefixLabel:          "Alias prefix",
 		AdminAccountPrefixPlaceholder:    "e.g. jd-",
 		AdminAccountPrefixHint:           "Optional personal prefix for self-service aliases (max 32 characters).",
+		AdminAccountMaxAliasesLabel:      "Max aliases",
+		AdminAccountMaxAliasesHint:       "Maximum number of self-service aliases for this account (default: %d, 0 = no new aliases).",
 		AdminAccountEnabledLabel:         "Account enabled",
 		AdminAccountSendOnlyLabel:        "Send-only",
 		AdminAccountAdminLabel:           "Administrator",
@@ -625,6 +649,7 @@ var catalogs = map[string]Messages{
 		AdminAccountColEmail:             "Email address",
 		AdminAccountColQuota:             "Quota",
 		AdminAccountColPrefix:            "Prefix",
+		AdminAccountColMaxAliases:        "Max aliases",
 		AdminAccountColFlags:             "Status & roles",
 		AdminAccountBadgeEnabled:         "Active",
 		AdminAccountBadgeDisabled:        "Inactive",
@@ -642,6 +667,7 @@ var catalogs = map[string]Messages{
 		ErrAdminUsernameInvalid:          "Invalid username. Use only lowercase letters (a–z), digits (0–9), dot, underscore, and hyphen (max 64 characters).",
 		ErrAdminPrefixInvalid:            "Invalid prefix. Use only lowercase letters (a–z), digits (0–9), dot, underscore, and hyphen (max 32 characters, must start with a letter or digit).",
 		ErrAdminQuotaInvalid:             "Invalid quota. Please enter a non-negative integer.",
+		ErrAdminMaxAliasesInvalid:        "Invalid alias limit. Please enter an integer between 0 and 10000.",
 		ErrAdminSelfDelete:               "You cannot delete your own administrator account.",
 		ErrAdminSelfLockout:              "You cannot revoke administrator privileges or disable access on your own account.",
 		SuccessAdminAccountCreated:       "Account %s has been created.",
@@ -713,6 +739,7 @@ var catalogs = map[string]Messages{
 		ErrAdminTLSPolicyParamsInvalid:  "Invalid parameters (max 255 characters, control characters are not allowed).",
 		ErrAdminTLSPolicyExists:         "A TLS policy for this domain already exists.",
 		ErrAdminTLSPolicyNotFound:       "The selected TLS policy was not found.",
+		ErrAdminTLSPoliciesUnavailable:  "TLS policy management is unavailable because the \"tlspolicies\" table does not exist in the database.",
 		SuccessAdminTLSPolicyCreated:    "TLS policy for %s (%s) has been created.",
 		SuccessAdminTLSPolicyUpdated:    "TLS policy for %s (%s) has been updated.",
 		SuccessAdminTLSPolicyDeleted:    "TLS policy for %s has been deleted.",

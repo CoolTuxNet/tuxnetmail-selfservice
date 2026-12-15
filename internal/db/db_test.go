@@ -87,6 +87,22 @@ func TestAliasLockKey(t *testing.T) {
 	}
 }
 
+func TestAliasLimitLockKey(t *testing.T) {
+	k1 := aliasLimitLockKey("clara.fischer", "example.net")
+	k2 := aliasLimitLockKey("Clara.Fischer", "Example.NET")
+	k3 := aliasLimitLockKey("alex.meier", "example.net")
+	kAddr := aliasLockKey("clara.fischer", "example.net")
+	if k1 != k2 {
+		t.Fatalf("expected case-insensitive equal alias limit lock keys, got %d vs %d", k1, k2)
+	}
+	if k1 == k3 {
+		t.Fatalf("expected distinct alias limit lock keys for different accounts, got %d", k1)
+	}
+	if k1 == kAddr {
+		t.Fatalf("expected alias limit lock key to be namespaced separately from alias address lock key")
+	}
+}
+
 func TestValidateUsername(t *testing.T) {
 	valid := map[string]string{
 		"alex.meier":      "alex.meier",
@@ -219,6 +235,40 @@ func TestValidateQuota(t *testing.T) {
 		if err := ValidateQuota(tooLarge); err == nil {
 			t.Fatal("expected quota above MaxInt32 to fail")
 		}
+	}
+}
+
+func TestValidateMaxAliasesAndResolve(t *testing.T) {
+	for _, n := range []int{0, 1, DefaultMaxAliases, 100, MaxAliasesUpperBound} {
+		if err := ValidateMaxAliases(n); err != nil {
+			t.Fatalf("ValidateMaxAliases(%d) unexpected error: %v", n, err)
+		}
+	}
+	for _, bad := range []int{-1, -100, MaxAliasesUpperBound + 1} {
+		if err := ValidateMaxAliases(bad); err == nil {
+			t.Fatalf("expected ValidateMaxAliases(%d) to fail", bad)
+		}
+	}
+
+	r := &Repository{defaultMaxAliases: DefaultMaxAliases}
+	if got := r.resolveMaxAliases(nil); got != DefaultMaxAliases {
+		t.Fatalf("resolveMaxAliases(nil) = %d, want %d", got, DefaultMaxAliases)
+	}
+	zero := 0
+	if got := r.resolveMaxAliases(&zero); got != 0 {
+		t.Fatalf("resolveMaxAliases(&0) = %d, want 0", got)
+	}
+	custom := 50
+	if got := r.resolveMaxAliases(&custom); got != 50 {
+		t.Fatalf("resolveMaxAliases(&50) = %d, want 50", got)
+	}
+	neg := -5
+	if got := r.resolveMaxAliases(&neg); got != 0 {
+		t.Fatalf("resolveMaxAliases(&-5) = %d, want 0", got)
+	}
+	r.SetDefaultMaxAliases(35)
+	if got := r.resolveMaxAliases(nil); got != 35 {
+		t.Fatalf("resolveMaxAliases(nil) after SetDefaultMaxAliases(35) = %d, want 35", got)
 	}
 }
 

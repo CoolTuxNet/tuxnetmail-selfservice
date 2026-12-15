@@ -125,6 +125,9 @@ env:
   # Domain table name in DB_SCHEMA
   DB_TABLE_DOMAIN: "domains"
 
+  # Optional TLS policy table name in DB_SCHEMA (admin tab shown only if table exists)
+  DB_TABLE_TLSPOLICIES: "tlspolicies"
+
   # Dovecot hash scheme written on password change: SHA512-CRYPT, ARGON2ID, BLF-CRYPT
   PASSWORD_SCHEME: "SHA512-CRYPT"
 
@@ -151,6 +154,9 @@ env:
 
   # Require non-empty account.prefix before allowing alias creation
   REQUIRE_ALIAS_PREFIX: "true"
+
+  # Default maximum number of self-service aliases per user (1-10000; overridable per account via accounts.max_aliases)
+  MAX_USER_ALIASES: "20"
 
   # Max login attempts per IP within LOGIN_RATE_LIMIT_WINDOW
   LOGIN_RATE_LIMIT_MAX: "10"

@@ -2,13 +2,15 @@
 <div class="admin-header">
   <div>
     <h1>{{.T.AdminTitle}}</h1>
-    <p class="subtitle">{{.T.AdminSubtitle}}</p>
+    <p class="subtitle">{{if .AdminTLSPoliciesAvailable}}{{.T.AdminSubtitleWithTLS}}{{else}}{{.T.AdminSubtitle}}{{end}}</p>
   </div>
   <nav class="admin-tabs" aria-label="{{.T.AdminTitle}}">
     <a href="/admin/accounts" class="admin-tab{{if eq .AdminTab "accounts"}} admin-tab-active{{end}}">{{.T.AdminTabAccounts}}</a>
     <a href="/admin/domains" class="admin-tab{{if eq .AdminTab "domains"}} admin-tab-active{{end}}">{{.T.AdminTabDomains}}</a>
     <a href="/admin/aliases" class="admin-tab{{if eq .AdminTab "aliases"}} admin-tab-active{{end}}">{{.T.AdminTabAliases}}</a>
+    {{if .AdminTLSPoliciesAvailable}}
     <a href="/admin/tlspolicies" class="admin-tab{{if eq .AdminTab "tlspolicies"}} admin-tab-active{{end}}">{{.T.AdminTabTLSPolicies}}</a>
+    {{end}}
   </nav>
 </div>
 
@@ -108,6 +110,20 @@
           spellcheck="false">
         <p class="hint">{{.T.AdminAccountPrefixHint}}</p>
       </div>
+
+      <div class="field">
+        <label for="acc_max_aliases">{{.T.AdminAccountMaxAliasesLabel}}</label>
+        <input
+          id="acc_max_aliases"
+          name="max_aliases"
+          type="number"
+          min="0"
+          max="10000"
+          step="1"
+          value="{{.AdminAccountForm.MaxAliases}}"
+          required>
+        <p class="hint">{{.AdminMaxAliasesHintText}}</p>
+      </div>
     </div>
 
     <div class="checkbox-row">
@@ -152,6 +168,7 @@
           <th scope="col">{{.T.AdminAccountColEmail}}</th>
           <th scope="col">{{.T.AdminAccountColQuota}}</th>
           <th scope="col">{{.T.AdminAccountColPrefix}}</th>
+          <th scope="col">{{.T.AdminAccountColMaxAliases}}</th>
           <th scope="col">{{.T.AdminAccountColFlags}}</th>
           <th scope="col" class="col-actions">{{.T.AdminColActions}}</th>
         </tr>
@@ -173,6 +190,7 @@
             <span class="muted">{{$.T.AdminNone}}</span>
             {{end}}
           </td>
+          <td class="col-nowrap">{{.MaxAliases}}</td>
           <td>
             <div class="badge-group">
               {{if .Enabled}}
@@ -449,7 +467,7 @@
   {{end}}
 </section>
 
-{{else if eq .AdminTab "tlspolicies"}}
+{{else if and (eq .AdminTab "tlspolicies") .AdminTLSPoliciesAvailable}}
 <section class="card{{if .AdminTLSPolicyForm.IsEdit}} card-editing{{end}}">
   <div class="card-header">
     <h2>{{if .AdminTLSPolicyForm.IsEdit}}{{.T.AdminTLSPolicyEditTitle}}{{else}}{{.T.AdminTLSPolicyCreateTitle}}{{end}}</h2>

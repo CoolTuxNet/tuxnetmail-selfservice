@@ -14,6 +14,9 @@ import (
 
 var validSQLIdent = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
+// DefaultMaxUserAliases is the default maximum number of self-service aliases per user.
+const DefaultMaxUserAliases = 20
+
 // Config holds all runtime configuration for the TuxNet-Mail web application.
 type Config struct {
 	ListenAddr string
@@ -48,6 +51,7 @@ type Config struct {
 	TrustProxyHeaders      bool
 	AllowSendOnlyLogin     bool
 	RequireAliasPrefix     bool
+	MaxUserAliases         int
 
 	// Two-factor authentication (TOTP) settings.
 	TOTPIssuer        string
@@ -102,6 +106,9 @@ func Load() (*Config, error) {
 	if cfg.LoginRateLimitMax, err = getEnvInt("LOGIN_RATE_LIMIT_MAX", 10); err != nil {
 		return nil, err
 	}
+	if cfg.MaxUserAliases, err = getEnvInt("MAX_USER_ALIASES", DefaultMaxUserAliases); err != nil {
+		return nil, err
+	}
 
 	if ttlRaw := strings.TrimSpace(os.Getenv("SESSION_TTL")); ttlRaw != "" {
 		d, parseErr := time.ParseDuration(ttlRaw)
@@ -146,6 +153,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.LoginRateLimitMax < 1 {
 		return nil, fmt.Errorf("invalid LOGIN_RATE_LIMIT_MAX %d: must be >= 1", cfg.LoginRateLimitMax)
+	}
+	if cfg.MaxUserAliases < 1 || cfg.MaxUserAliases > 10000 {
+		return nil, fmt.Errorf("invalid MAX_USER_ALIASES %d: must be between 1 and 10000", cfg.MaxUserAliases)
 	}
 
 	secretRaw := strings.TrimSpace(os.Getenv("SESSION_SECRET"))

@@ -24,6 +24,10 @@
     <div class="alert alert-info" role="status">{{.T.AliasNoPrefixNotice}}</div>
     {{else if not .Domains}}
     <div class="alert alert-info" role="status">{{.T.AliasNoDomainsNotice}}</div>
+    {{else if .AliasLimitReached}}
+    {{if not .AliasError}}
+    <div class="alert alert-info" role="status">{{.AliasLimitNoticeText}}</div>
+    {{end}}
     {{else}}
     <form method="post" action="/aliases" class="form-stack">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -124,7 +128,7 @@
 <section class="card card-section">
   <div class="card-header card-header-row">
     <div>
-      <h2>{{.T.AliasListTitle}}{{if .Account.Prefix}} <span class="count-badge">{{len .Aliases}}</span>{{end}}</h2>
+      <h2>{{.T.AliasListTitle}}{{if .Account.Prefix}} <span class="count-badge">{{len .Aliases}} / {{.AliasLimit}}</span>{{end}}</h2>
       <p class="subtitle">{{.AliasListSubtitleText}}</p>
     </div>
   </div>

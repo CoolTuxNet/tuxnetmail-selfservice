@@ -47,6 +47,18 @@ func main() {
 		os.Exit(1)
 	}
 	defer repo.Close()
+	repo.SetDefaultMaxAliases(cfg.MaxUserAliases)
+
+	checkCtx, checkCancel := context.WithTimeout(ctx, 3*time.Second)
+	tlsPoliciesAvailable, tlsCheckErr := repo.HasTLSPoliciesTable(checkCtx)
+	checkCancel()
+	if tlsCheckErr != nil {
+		logger.Warn("tls_policies_table_check_failed",
+			"schema", cfg.DBSchema,
+			"table", cfg.DBTableTLSPolicies,
+			"error", tlsCheckErr,
+		)
+	}
 
 	srv, err := web.NewServer(cfg, repo, logger)
 	if err != nil {
@@ -72,6 +84,8 @@ func main() {
 			"db_schema", cfg.DBSchema,
 			"password_scheme", cfg.PasswordScheme,
 			"cookie_secure", cfg.CookieSecure,
+			"max_user_aliases", cfg.MaxUserAliases,
+			"tls_policies_available", tlsPoliciesAvailable,
 		)
 		if serveErr := httpServer.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- serveErr

@@ -117,6 +117,7 @@ func newAdminTestStore(t *testing.T) (*mockStore, string) {
 				Enabled:    true,
 				SendOnly:   false,
 				Prefix:     "am-",
+				MaxAliases: 20,
 				Admin:      true,
 				TOTPSecret: testAdminTOTPSecret,
 			},
@@ -129,6 +130,7 @@ func newAdminTestStore(t *testing.T) (*mockStore, string) {
 				Enabled:    true,
 				SendOnly:   false,
 				Prefix:     "cf-",
+				MaxAliases: 20,
 				Admin:      false,
 				TOTPSecret: testUserTOTPSecret,
 			},
@@ -371,7 +373,17 @@ func TestAdminAccountsCRUD(t *testing.T) {
 	handler := srv.Handler()
 	adminCookie, csrf := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
 
-	// 1. Create a new account.
+	// 0. GET /admin/accounts pre-fills default max_aliases=20.
+	reqPage := httptest.NewRequest(http.MethodGet, "/admin/accounts", nil)
+	reqPage.Header.Set("Accept-Language", "en")
+	reqPage.AddCookie(adminCookie)
+	recPage := httptest.NewRecorder()
+	handler.ServeHTTP(recPage, reqPage)
+	if recPage.Code != http.StatusOK || !strings.Contains(recPage.Body.String(), `name="max_aliases"`) || !strings.Contains(recPage.Body.String(), `value="20"`) {
+		t.Fatalf("GET /admin/accounts status=%d, expected default max_aliases=20 input", recPage.Code)
+	}
+
+	// 1. Create a new account with custom max_aliases=35.
 	formCreate := url.Values{
 		"csrf_token":       {csrf},
 		"username":         {"alice.smith"},
@@ -380,6 +392,7 @@ func TestAdminAccountsCRUD(t *testing.T) {
 		"confirm_password": {"AliceSecret!2026"},
 		"quota":            {"4096"},
 		"prefix":           {"as-"},
+		"max_aliases":      {"35"},
 		"enabled":          {"true"},
 	}
 	reqCreate := httptest.NewRequest(http.MethodPost, "/admin/accounts", strings.NewReader(formCreate.Encode()))
@@ -395,7 +408,7 @@ func TestAdminAccountsCRUD(t *testing.T) {
 	if !ok {
 		t.Fatal("expected alice.smith@example.com in store")
 	}
-	if alice.Quota != 4096 || alice.Prefix != "as-" || !alice.Enabled || alice.SendOnly || alice.Admin {
+	if alice.Quota != 4096 || alice.Prefix != "as-" || alice.MaxAliases != 35 || !alice.Enabled || alice.SendOnly || alice.Admin {
 		t.Fatalf("unexpected created account fields: %+v", alice)
 	}
 	verified, err := auth.VerifyPassword("AliceSecret!2026", alice.Password)
@@ -403,6 +416,29 @@ func TestAdminAccountsCRUD(t *testing.T) {
 		t.Fatalf("created account password verification failed: ok=%v err=%v", verified, err)
 	}
 	origAliceHash := alice.Password
+
+	// 1b. Invalid max_aliases is rejected with 400 Bad Request.
+	for _, badLimit := range []string{"-1", "10001", "abc", ""} {
+		formBadLimit := url.Values{
+			"csrf_token":       {csrf},
+			"username":         {"bob.bad"},
+			"domain":           {"example.com"},
+			"password":         {"BobSecret!2026"},
+			"confirm_password": {"BobSecret!2026"},
+			"quota":            {"2048"},
+			"prefix":           {"bb-"},
+			"max_aliases":      {badLimit},
+			"enabled":          {"true"},
+		}
+		reqBad := httptest.NewRequest(http.MethodPost, "/admin/accounts", strings.NewReader(formBadLimit.Encode()))
+		reqBad.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		reqBad.AddCookie(adminCookie)
+		recBad := httptest.NewRecorder()
+		handler.ServeHTTP(recBad, reqBad)
+		if recBad.Code != http.StatusBadRequest {
+			t.Fatalf("POST /admin/accounts with max_aliases=%q status = %d, want 400", badLimit, recBad.Code)
+		}
+	}
 
 	// 2. Duplicate account returns 409 Conflict.
 	reqDup := httptest.NewRequest(http.MethodPost, "/admin/accounts", strings.NewReader(formCreate.Encode()))
@@ -414,16 +450,25 @@ func TestAdminAccountsCRUD(t *testing.T) {
 		t.Fatalf("duplicate POST /admin/accounts = %d, want 409", recDup.Code)
 	}
 
-	// 3. Edit account without changing password keeps existing hash and updates flags/quota.
+	// 3. Edit account without changing password keeps existing hash and updates flags/quota/max_aliases.
 	aliceIDStr := strconv.FormatInt(alice.ID, 10)
+	reqEditPage := httptest.NewRequest(http.MethodGet, "/admin/accounts?edit="+aliceIDStr, nil)
+	reqEditPage.AddCookie(adminCookie)
+	recEditPage := httptest.NewRecorder()
+	handler.ServeHTTP(recEditPage, reqEditPage)
+	if recEditPage.Code != http.StatusOK || !strings.Contains(recEditPage.Body.String(), `value="35"`) {
+		t.Fatalf("GET /admin/accounts?edit=%s status=%d, expected prefilled max_aliases=35", aliceIDStr, recEditPage.Code)
+	}
+
 	formUpdateNoPw := url.Values{
-		"csrf_token": {csrf},
-		"username":   {"alice.smith"},
-		"domain":     {"example.net"},
-		"quota":      {"8192"},
-		"prefix":     {"asm-"},
-		"enabled":    {"true"},
-		"admin":      {"true"},
+		"csrf_token":  {csrf},
+		"username":    {"alice.smith"},
+		"domain":      {"example.net"},
+		"quota":       {"8192"},
+		"prefix":      {"asm-"},
+		"max_aliases": {"50"},
+		"enabled":     {"true"},
+		"admin":       {"true"},
 	}
 	reqUpd := httptest.NewRequest(http.MethodPost, "/admin/accounts/"+aliceIDStr+"/update", strings.NewReader(formUpdateNoPw.Encode()))
 	reqUpd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -437,7 +482,7 @@ func TestAdminAccountsCRUD(t *testing.T) {
 	if aliceUpdated == nil {
 		t.Fatal("expected updated account at alice.smith@example.net")
 	}
-	if aliceUpdated.Password != origAliceHash || aliceUpdated.Quota != 8192 || aliceUpdated.Prefix != "asm-" || !aliceUpdated.Admin {
+	if aliceUpdated.Password != origAliceHash || aliceUpdated.Quota != 8192 || aliceUpdated.Prefix != "asm-" || aliceUpdated.MaxAliases != 50 || !aliceUpdated.Admin {
 		t.Fatalf("unexpected updated account: %+v", aliceUpdated)
 	}
 
@@ -450,6 +495,7 @@ func TestAdminAccountsCRUD(t *testing.T) {
 		"confirm_password": {"AliceNewPass!2026"},
 		"quota":            {"8192"},
 		"prefix":           {"asm-"},
+		"max_aliases":      {"50"},
 		"enabled":          {"true"},
 	}
 	reqUpdPw := httptest.NewRequest(http.MethodPost, "/admin/accounts/"+aliceIDStr+"/update", strings.NewReader(formUpdatePw.Encode()))
@@ -467,12 +513,13 @@ func TestAdminAccountsCRUD(t *testing.T) {
 
 	// 5. Self-lockout and self-delete protections for currently signed-in admin (id=2).
 	formSelfDemote := url.Values{
-		"csrf_token": {csrf},
-		"username":   {"alex.meier"},
-		"domain":     {"example.net"},
-		"quota":      {"2048"},
-		"prefix":     {"am-"},
-		"enabled":    {"true"},
+		"csrf_token":  {csrf},
+		"username":    {"alex.meier"},
+		"domain":      {"example.net"},
+		"quota":       {"2048"},
+		"prefix":      {"am-"},
+		"max_aliases": {"20"},
+		"enabled":     {"true"},
 	}
 	reqDemote := httptest.NewRequest(http.MethodPost, "/admin/accounts/2/update", strings.NewReader(formSelfDemote.Encode()))
 	reqDemote.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -507,6 +554,7 @@ func TestAdminAccountsCRUD(t *testing.T) {
 		"confirm_password": {"AlexRotated!2026"},
 		"quota":            {"4096"},
 		"prefix":           {"am-"},
+		"max_aliases":      {"20"},
 		"enabled":          {"true"},
 		"admin":            {"true"},
 	}
@@ -810,5 +858,111 @@ func TestAdminTLSPoliciesCRUD(t *testing.T) {
 	handler.ServeHTTP(recLang, reqLang)
 	if recLang.Code != http.StatusSeeOther || recLang.Header().Get("Location") != "/admin/tlspolicies" {
 		t.Fatalf("POST /lang from /admin/tlspolicies = %d -> %q, want 303 -> /admin/tlspolicies", recLang.Code, recLang.Header().Get("Location"))
+	}
+}
+
+func TestAdminTLSPoliciesOptionalWhenTableMissing(t *testing.T) {
+	store, password := newAdminTestStore(t)
+	store.tlsPoliciesMissing = true
+
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+
+	adminCookie, adminCSRF := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
+	userCookie, userCSRF := loginTestUser(t, handler, "clara.fischer@example.net", password, testUserTOTPSecret)
+
+	// 1. Admin tabs for accounts, domains, and aliases render without the TLS Policies tab.
+	for _, path := range []string{"/admin/accounts", "/admin/domains", "/admin/aliases"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Accept-Language", "en")
+		req.AddCookie(adminCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", path, rec.Code)
+		}
+		body := rec.Body.String()
+		if strings.Contains(body, `href="/admin/tlspolicies"`) {
+			t.Fatalf("did not expect TLS Policies tab link on %s when tlspolicies table is missing", path)
+		}
+		if !strings.Contains(body, "Manage accounts, domains, and aliases") {
+			t.Fatalf("expected subtitle without TLS policies on %s when table is missing", path)
+		}
+	}
+
+	// 2. Direct GET /admin/tlspolicies returns 404 Not Found with a clear message and no form.
+	reqTLS := httptest.NewRequest(http.MethodGet, "/admin/tlspolicies", nil)
+	reqTLS.Header.Set("Accept-Language", "en")
+	reqTLS.AddCookie(adminCookie)
+	recTLS := httptest.NewRecorder()
+	handler.ServeHTTP(recTLS, reqTLS)
+	if recTLS.Code != http.StatusNotFound {
+		t.Fatalf("GET /admin/tlspolicies when table missing status = %d, want 404", recTLS.Code)
+	}
+	tlsBody := recTLS.Body.String()
+	if strings.Contains(tlsBody, `action="/admin/tlspolicies"`) {
+		t.Fatal("did not expect TLS policy creation form when tlspolicies table is missing")
+	}
+	if !strings.Contains(tlsBody, "tlspolicies") {
+		t.Fatal("expected unavailable notice mentioning tlspolicies table on 404 response")
+	}
+
+	// 3. Direct POST mutations on /admin/tlspolicies* return 404 and do not mutate store.
+	initialCount := len(store.tlsPolicies)
+	for _, path := range []string{"/admin/tlspolicies", "/admin/tlspolicies/1/update", "/admin/tlspolicies/1/delete"} {
+		form := url.Values{
+			"csrf_token": {adminCSRF},
+			"domain":     {"web.de"},
+			"policy":     {"encrypt"},
+		}
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(adminCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("POST %s when table missing status = %d, want 404", path, rec.Code)
+		}
+	}
+	if len(store.tlsPolicies) != initialCount {
+		t.Fatalf("store.tlsPolicies mutated when table missing: got %d, want %d", len(store.tlsPolicies), initialCount)
+	}
+
+	// 4. Non-admin users still receive 403 Forbidden (authz runs before table check).
+	reqNonAdmin := httptest.NewRequest(http.MethodGet, "/admin/tlspolicies", nil)
+	reqNonAdmin.AddCookie(userCookie)
+	recNonAdmin := httptest.NewRecorder()
+	handler.ServeHTTP(recNonAdmin, reqNonAdmin)
+	if recNonAdmin.Code != http.StatusForbidden {
+		t.Fatalf("non-admin GET /admin/tlspolicies status = %d, want 403", recNonAdmin.Code)
+	}
+	reqNonAdminPost := httptest.NewRequest(http.MethodPost, "/admin/tlspolicies", strings.NewReader(url.Values{
+		"csrf_token": {userCSRF},
+		"domain":     {"web.de"},
+		"policy":     {"encrypt"},
+	}.Encode()))
+	reqNonAdminPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqNonAdminPost.AddCookie(userCookie)
+	recNonAdminPost := httptest.NewRecorder()
+	handler.ServeHTTP(recNonAdminPost, reqNonAdminPost)
+	if recNonAdminPost.Code != http.StatusForbidden {
+		t.Fatalf("non-admin POST /admin/tlspolicies status = %d, want 403", recNonAdminPost.Code)
+	}
+
+	// 5. Once the tlspolicies table becomes available, the tab and route automatically activate.
+	store.tlsPoliciesMissing = false
+	reqAvail := httptest.NewRequest(http.MethodGet, "/admin/accounts", nil)
+	reqAvail.AddCookie(adminCookie)
+	recAvail := httptest.NewRecorder()
+	handler.ServeHTTP(recAvail, reqAvail)
+	if recAvail.Code != http.StatusOK || !strings.Contains(recAvail.Body.String(), `href="/admin/tlspolicies"`) {
+		t.Fatalf("expected TLS Policies tab link once table exists (status=%d)", recAvail.Code)
+	}
+	reqTLSAvail := httptest.NewRequest(http.MethodGet, "/admin/tlspolicies", nil)
+	reqTLSAvail.AddCookie(adminCookie)
+	recTLSAvail := httptest.NewRecorder()
+	handler.ServeHTTP(recTLSAvail, reqTLSAvail)
+	if recTLSAvail.Code != http.StatusOK {
+		t.Fatalf("GET /admin/tlspolicies once table exists status = %d, want 200", recTLSAvail.Code)
 	}
 }

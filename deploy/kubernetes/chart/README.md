@@ -188,6 +188,7 @@ The chart cleanly separates non-sensitive configuration from credentials:
 | `DB_TABLE_ACCOUNT`        |       String       |   `"account"`    | Account table name in `DB_SCHEMA`.                                                          |
 | `DB_TABLE_ALIASES`        |       String       |   `"aliases"`    | Aliases table name in `DB_SCHEMA`.                                                          |
 | `DB_TABLE_DOMAIN`         |       String       |    `"domain"`    | Domain table name in `DB_SCHEMA`.                                                           |
+| `DB_TABLE_TLSPOLICIES`    |       String       | `"tlspolicies"`  | Optional TLS policy table name in `DB_SCHEMA` (admin tab shown only if the table exists).   |
 | `PASSWORD_SCHEME`         |       String       | `"SHA512-CRYPT"` | Dovecot hash scheme written on password change (`SHA512-CRYPT`, `ARGON2ID`, `BLF-CRYPT`).   |
 | `PASSWORD_ROUNDS`         |  String / Integer  |     `"5000"`     | Rounds for `SHA512-CRYPT` (`1000`–`999999999`).                                             |
 | `PASSWORD_MIN_LENGTH`     |  String / Integer  |      `"12"`      | Minimum character length for new passwords (`8`–`128`).                                     |
@@ -196,6 +197,7 @@ The chart cleanly separates non-sensitive configuration from credentials:
 | `TRUST_PROXY_HEADERS`     |  String / Boolean  |     `"true"`     | Trust `X-Forwarded-For` / `X-Real-IP` for login rate limiting and logging.                  |
 | `ALLOW_SENDONLY_LOGIN`    |  String / Boolean  |    `"false"`     | Deny login for accounts with `sendonly = true` unless explicitly enabled.                   |
 | `REQUIRE_ALIAS_PREFIX`    |  String / Boolean  |     `"true"`     | Require non-empty `account.prefix` before allowing alias creation.                          |
+| `MAX_USER_ALIASES`        |  String / Integer  |      `"20"`      | Default max self-service aliases per user (`1`–`10000`; overridable per account in admin).  |
 | `LOGIN_RATE_LIMIT_MAX`    |  String / Integer  |      `"10"`      | Max login attempts per IP within `LOGIN_RATE_LIMIT_WINDOW`.                                 |
 | `LOGIN_RATE_LIMIT_WINDOW` |       String       |      `"1m"`      | Sliding window duration for login rate limiting.                                            |
 | `LOG_FORMAT`              |       String       |     `"text"`     | Log output format (`text` or `json`).                                                       |
