@@ -2,8 +2,8 @@ apiVersion: v2
 name: tuxnet-mail-selfservice
 description: A Helm chart for TuxNet-Mail Self-Service Portal, a minimal security-hardened Go web application for managing mail account passwords and prefixed aliases backed by PostgreSQL
 type: application
-version: 0.15.0
-appVersion: "0.15.0"
+version: 0.16.0
+appVersion: "0.16.0"
 keywords:
   - tuxnet-mail
   - mail

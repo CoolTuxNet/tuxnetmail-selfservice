@@ -124,7 +124,7 @@ func (s *Server) handleTwoFASetupSubmit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if err := s.store.SetAccountTOTPSecret(r.Context(), acc.ID, acc.Username, acc.Domain, storedSecret); err != nil {
+	if err := s.store.SetAccountTOTPSecret(r.Context(), acc.ID, acc.Username, acc.Domain, storedSecret, step); err != nil {
 		if errors.Is(err, db.ErrTOTPAlreadySet) {
 			s.sessions.ClearPending2FA(w)
 			s.sessions.SetFlash(w, auth.Flash{
@@ -142,7 +142,6 @@ func (s *Server) handleTwoFASetupSubmit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	_ = s.totpReplay.Consume(acc.ID, step)
 	s.sessions.ClearPending2FA(w)
 
 	if _, err := s.sessions.Issue(w, acc.ID, acc.Username, acc.Domain, acc.Password, storedSecret); err != nil {
@@ -232,8 +231,23 @@ func (s *Server) handleTwoFAVerifySubmit(w http.ResponseWriter, r *http.Request)
 	}
 
 	step, valid := auth.VerifyTOTP(secret, r.FormValue("code"), s.now())
-	if !valid || !s.totpReplay.Consume(acc.ID, step) {
+	if !valid {
 		s.logger.Info("twofa_verify_failed", "email", acc.Email(), "remote_ip", clientIP)
+		data := s.newTwoFAVerifyData(t, pending, acc)
+		data.GlobalError = t.ErrTwoFAInvalidCode
+		s.render(w, s.twofaVerifyTmpl, http.StatusUnauthorized, data)
+		return
+	}
+	consumed, err := s.store.ConsumeAccountTOTPStep(r.Context(), acc.ID, acc.Username, acc.Domain, step)
+	if err != nil {
+		s.logger.Error("consume_totp_step_failed", "email", acc.Email(), "error", err)
+		data := s.newTwoFAVerifyData(t, pending, acc)
+		data.GlobalError = t.ErrInternal
+		s.render(w, s.twofaVerifyTmpl, http.StatusInternalServerError, data)
+		return
+	}
+	if !consumed {
+		s.logger.Info("twofa_verify_replayed", "email", acc.Email(), "remote_ip", clientIP)
 		data := s.newTwoFAVerifyData(t, pending, acc)
 		data.GlobalError = t.ErrTwoFAInvalidCode
 		s.render(w, s.twofaVerifyTmpl, http.StatusUnauthorized, data)

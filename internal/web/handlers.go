@@ -33,7 +33,6 @@ type Server struct {
 	sessions        *auth.SessionManager
 	hasher          *auth.Hasher
 	totpCipher      *auth.TOTPCipher
-	totpReplay      *auth.TOTPReplayGuard
 	backupKDF       backup.KDFParams
 	loginLimiter    *RateLimiter
 	twofaLimiter    *RateLimiter
@@ -193,7 +192,6 @@ func NewServer(cfg *config.Config, store db.Store, logger *slog.Logger) (*Server
 		sessions:        auth.NewSessionManager(cfg.SessionSecret, cfg.SessionTTL, cfg.CookieSecure),
 		hasher:          auth.NewHasher(cfg.PasswordScheme, cfg.PasswordRounds),
 		totpCipher:      totpCipher,
-		totpReplay:      auth.NewTOTPReplayGuard(),
 		backupKDF:       backup.DefaultKDFParams(),
 		loginLimiter:    NewRateLimiter(cfg.LoginRateLimitMax, cfg.LoginRateLimitWindow),
 		twofaLimiter:    NewRateLimiter(cfg.LoginRateLimitMax, cfg.LoginRateLimitWindow),

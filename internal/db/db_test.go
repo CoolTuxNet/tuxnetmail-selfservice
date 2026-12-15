@@ -311,10 +311,11 @@ func TestPlannedTableCreatesAndDDL(t *testing.T) {
 	for _, wantSub := range []string{
 		`CREATE TABLE IF NOT EXISTS "custom_mail"."accounts"`,
 		`REFERENCES "custom_mail"."domains" (domain)`,
-		`max_aliases INTEGER`,
+		`max_aliases    INTEGER`,
 		`DEFAULT 20`,
-		`admin       BOOLEAN`,
-		`totp_secret VARCHAR(255)`,
+		`admin          BOOLEAN`,
+		`totp_secret    VARCHAR(255)`,
+		`totp_last_step BIGINT`,
 	} {
 		if !strings.Contains(plansCore[1].ddl, wantSub) {
 			t.Fatalf("account DDL missing %q:\n%s", wantSub, plansCore[1].ddl)
@@ -400,8 +401,8 @@ func TestValidateInitialAdminAndSeedSQL(t *testing.T) {
 	}
 	accSQL := seedInitialAdminSQL(`"vmail"."accounts"`)
 	for _, wantSub := range []string{
-		`INSERT INTO "vmail"."accounts" (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, totp_secret)`,
-		`VALUES ($1, $2, $3, 0, true, false, '', $4, true, '')`,
+		`INSERT INTO "vmail"."accounts" (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, totp_secret, totp_last_step)`,
+		`VALUES ($1, $2, $3, 0, true, false, '', $4, true, '', 0)`,
 		`ON CONFLICT (username, domain) DO NOTHING`,
 	} {
 		if !strings.Contains(accSQL, wantSub) {
@@ -467,6 +468,10 @@ func TestValidateBackupSnapshotAndDBNotFound(t *testing.T) {
 		}},
 		{"account_empty_password", func(s *BackupSnapshot) *BackupSnapshot {
 			s.Accounts[0].Password = ""
+			return s
+		}},
+		{"account_negative_totp_last_step", func(s *BackupSnapshot) *BackupSnapshot {
+			s.Accounts[0].TOTPLastStep = -1
 			return s
 		}},
 		{"alias_missing_source_domain", func(s *BackupSnapshot) *BackupSnapshot {

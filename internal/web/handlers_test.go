@@ -119,7 +119,7 @@ func (m *mockStore) UpdatePassword(_ context.Context, id int64, username, domain
 	return nil
 }
 
-func (m *mockStore) SetAccountTOTPSecret(_ context.Context, id int64, username, domain, totpSecret string) error {
+func (m *mockStore) SetAccountTOTPSecret(_ context.Context, id int64, username, domain, totpSecret string, lastStep int64) error {
 	key := strings.ToLower(username + "@" + domain)
 	acc, ok := m.accounts[key]
 	if !ok || acc.ID != id || !acc.Enabled {
@@ -128,9 +128,32 @@ func (m *mockStore) SetAccountTOTPSecret(_ context.Context, id int64, username, 
 	if strings.TrimSpace(acc.TOTPSecret) != "" {
 		return db.ErrTOTPAlreadySet
 	}
+	if lastStep < 0 {
+		lastStep = 0
+	}
 	acc.TOTPSecret = strings.TrimSpace(totpSecret)
 	acc.TOTPEnabled = acc.TOTPSecret != ""
+	acc.TOTPLastStep = lastStep
 	return nil
+}
+
+func (m *mockStore) ConsumeAccountTOTPStep(_ context.Context, id int64, username, domain string, step int64) (bool, error) {
+	if m.dbNotFound {
+		return false, db.ErrDatabaseNotFound
+	}
+	if id <= 0 || step <= 0 {
+		return false, nil
+	}
+	key := strings.ToLower(username + "@" + domain)
+	acc, ok := m.accounts[key]
+	if !ok || acc.ID != id || !acc.Enabled || strings.TrimSpace(acc.TOTPSecret) == "" {
+		return false, nil
+	}
+	if acc.TOTPLastStep >= step {
+		return false, nil
+	}
+	acc.TOTPLastStep = step
+	return true, nil
 }
 
 func (m *mockStore) ListDomains(_ context.Context) ([]string, error) {
@@ -352,6 +375,7 @@ func (m *mockStore) UpdateAccount(_ context.Context, acc db.Account, updatePassw
 		updated.Password = existing.Password
 	}
 	updated.TOTPSecret = existing.TOTPSecret
+	updated.TOTPLastStep = existing.TOTPLastStep
 	updated.TOTPEnabled = strings.TrimSpace(existing.TOTPSecret) != ""
 	delete(m.accounts, oldKey)
 	m.accounts[newKey] = &updated
@@ -379,6 +403,7 @@ func (m *mockStore) ResetAccountTOTP(_ context.Context, id int64) (*db.Account, 
 	for _, acc := range m.accounts {
 		if acc.ID == id {
 			acc.TOTPSecret = ""
+			acc.TOTPLastStep = 0
 			acc.TOTPEnabled = false
 			ret := *acc
 			ret.Password = ""

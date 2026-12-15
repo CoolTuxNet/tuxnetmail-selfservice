@@ -86,10 +86,11 @@ type Account struct {
 	Enabled     bool   `json:"enabled"`
 	SendOnly    bool   `json:"sendonly"`
 	Prefix      string `json:"prefix"`
-	MaxAliases  int    `json:"max_aliases"`
-	Admin       bool   `json:"admin"`
-	TOTPSecret  string `json:"totp_secret"`
-	TOTPEnabled bool   `json:"-"`
+	MaxAliases   int    `json:"max_aliases"`
+	Admin        bool   `json:"admin"`
+	TOTPSecret   string `json:"totp_secret"`
+	TOTPLastStep int64  `json:"totp_last_step,omitempty"`
+	TOTPEnabled  bool   `json:"-"`
 }
 
 // Email returns the canonical email address (username@domain).
@@ -132,7 +133,8 @@ type Store interface {
 	GetAccountByEmail(ctx context.Context, username, domain string) (*Account, error)
 	GetAccountByID(ctx context.Context, id int64, username, domain string) (*Account, error)
 	UpdatePassword(ctx context.Context, id int64, username, domain, newHash string) error
-	SetAccountTOTPSecret(ctx context.Context, id int64, username, domain, totpSecret string) error
+	SetAccountTOTPSecret(ctx context.Context, id int64, username, domain, totpSecret string, lastStep int64) error
+	ConsumeAccountTOTPStep(ctx context.Context, id int64, username, domain string, step int64) (bool, error)
 	ListDomains(ctx context.Context) ([]string, error)
 	ListUserAliasesByPrefix(ctx context.Context, destUsername, destDomain, prefix string) ([]Alias, error)
 	CreateAlias(ctx context.Context, sourceUsername, sourceDomain, destUsername, destDomain, prefix string, maxAliases int) error
@@ -415,8 +417,8 @@ func seedDomainSQL(domainTable string) string {
 
 func seedInitialAdminSQL(accountTable string) string {
 	return fmt.Sprintf(`
-		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, totp_secret)
-		VALUES ($1, $2, $3, 0, true, false, '', $4, true, '')
+		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, totp_secret, totp_last_step)
+		VALUES ($1, $2, $3, 0, true, false, '', $4, true, '', 0)
 		ON CONFLICT (username, domain) DO NOTHING
 	`, accountTable)
 }
@@ -518,17 +520,18 @@ func domainTableDDL(domainTable string) string {
 func accountTableDDL(accountTable, domainTable string, defaultMaxAliases int) string {
 	return fmt.Sprintf(`
 		CREATE TABLE IF NOT EXISTS %s (
-			id          SERIAL PRIMARY KEY,
-			username    VARCHAR(64)  NOT NULL,
-			domain      VARCHAR(255) NOT NULL REFERENCES %s (domain),
-			password    VARCHAR(255) NOT NULL,
-			quota       INTEGER      NOT NULL DEFAULT 0,
-			enabled     BOOLEAN      NOT NULL DEFAULT FALSE,
-			sendonly    BOOLEAN      NOT NULL DEFAULT FALSE,
-			prefix      VARCHAR(32)  NOT NULL DEFAULT '',
-			max_aliases INTEGER      NOT NULL DEFAULT %d CHECK (max_aliases >= 0),
-			admin       BOOLEAN      NOT NULL DEFAULT FALSE,
-			totp_secret VARCHAR(255) NOT NULL DEFAULT '',
+			id             SERIAL PRIMARY KEY,
+			username       VARCHAR(64)  NOT NULL,
+			domain         VARCHAR(255) NOT NULL REFERENCES %s (domain),
+			password       VARCHAR(255) NOT NULL,
+			quota          INTEGER      NOT NULL DEFAULT 0,
+			enabled        BOOLEAN      NOT NULL DEFAULT FALSE,
+			sendonly       BOOLEAN      NOT NULL DEFAULT FALSE,
+			prefix         VARCHAR(32)  NOT NULL DEFAULT '',
+			max_aliases    INTEGER      NOT NULL DEFAULT %d CHECK (max_aliases >= 0),
+			admin          BOOLEAN      NOT NULL DEFAULT FALSE,
+			totp_secret    VARCHAR(255) NOT NULL DEFAULT '',
+			totp_last_step BIGINT       NOT NULL DEFAULT 0,
 			UNIQUE (username, domain)
 		)
 	`, accountTable, domainTable, defaultMaxAliases)
@@ -562,7 +565,7 @@ func tlsPoliciesTableDDL(tlsPoliciesTable string) string {
 // GetAccountByEmail looks up a mail account case-insensitively by username and domain.
 func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain string) (*Account, error) {
 	query := fmt.Sprintf(`
-		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, ''), max_aliases
+		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, ''), COALESCE(totp_last_step, 0), max_aliases
 		FROM %s
 		WHERE LOWER(username) = LOWER($1) AND LOWER(domain) = LOWER($2)
 		LIMIT 1
@@ -581,6 +584,7 @@ func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain str
 		&acc.Prefix,
 		&acc.Admin,
 		&acc.TOTPSecret,
+		&acc.TOTPLastStep,
 		&maxAliases,
 	)
 	if err != nil {
@@ -601,7 +605,7 @@ func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain str
 // GetAccountByID looks up a mail account by its primary key and identity tuple.
 func (r *Repository) GetAccountByID(ctx context.Context, id int64, username, domain string) (*Account, error) {
 	query := fmt.Sprintf(`
-		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, ''), max_aliases
+		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, ''), COALESCE(totp_last_step, 0), max_aliases
 		FROM %s
 		WHERE id = $1 AND username = $2 AND domain = $3
 		LIMIT 1
@@ -620,6 +624,7 @@ func (r *Repository) GetAccountByID(ctx context.Context, id int64, username, dom
 		&acc.Prefix,
 		&acc.Admin,
 		&acc.TOTPSecret,
+		&acc.TOTPLastStep,
 		&maxAliases,
 	)
 	if err != nil {
@@ -655,12 +660,15 @@ func (r *Repository) UpdatePassword(ctx context.Context, id int64, username, dom
 	return nil
 }
 
-// SetAccountTOTPSecret stores the verified TOTP secret for an active account that
-// does not yet have two-factor authentication configured.
-func (r *Repository) SetAccountTOTPSecret(ctx context.Context, id int64, username, domain, totpSecret string) error {
+// SetAccountTOTPSecret stores the verified TOTP secret and initial consumed
+// TOTP time step for an active account that does not yet have 2FA configured.
+func (r *Repository) SetAccountTOTPSecret(ctx context.Context, id int64, username, domain, totpSecret string, lastStep int64) error {
 	cleanSecret := strings.TrimSpace(totpSecret)
 	if id <= 0 || cleanSecret == "" {
 		return ErrAccountNotFound
+	}
+	if lastStep < 0 {
+		lastStep = 0
 	}
 
 	tx, err := r.pool.Begin(ctx)
@@ -688,10 +696,11 @@ func (r *Repository) SetAccountTOTPSecret(ctx context.Context, id int64, usernam
 
 	updateQuery := fmt.Sprintf(`
 		UPDATE %s
-		SET totp_secret = $1
-		WHERE id = $2 AND username = $3 AND domain = $4 AND enabled = true
+		SET totp_secret = $1,
+		    totp_last_step = $2
+		WHERE id = $3 AND username = $4 AND domain = $5 AND enabled = true
 	`, r.accountTable)
-	if _, err := tx.Exec(ctx, updateQuery, cleanSecret, id, username, domain); err != nil {
+	if _, err := tx.Exec(ctx, updateQuery, cleanSecret, lastStep, id, username, domain); err != nil {
 		return fmt.Errorf("update account totp_secret: %w", err)
 	}
 
@@ -699,6 +708,35 @@ func (r *Repository) SetAccountTOTPSecret(ctx context.Context, id int64, usernam
 		return fmt.Errorf("commit set totp secret transaction: %w", err)
 	}
 	return nil
+}
+
+// ConsumeAccountTOTPStep atomically records step in totp_last_step when step
+// is strictly greater than any previously accepted TOTP time step for this
+// account. Because PostgreSQL evaluates the conditional UPDATE under a row lock,
+// replay protection is strictly consistent across all application replicas.
+func (r *Repository) ConsumeAccountTOTPStep(ctx context.Context, id int64, username, domain string, step int64) (bool, error) {
+	if id <= 0 || step <= 0 {
+		return false, nil
+	}
+	query := fmt.Sprintf(`
+		UPDATE %s
+		SET totp_last_step = $1
+		WHERE id = $2
+		  AND username = $3
+		  AND domain = $4
+		  AND enabled = true
+		  AND BTRIM(COALESCE(totp_secret, '')) <> ''
+		  AND COALESCE(totp_last_step, 0) < $1
+	`, r.accountTable)
+
+	tag, err := r.pool.Exec(ctx, query, step, id, username, domain)
+	if err != nil {
+		if isDatabaseNotFoundErr(err) {
+			return false, fmt.Errorf("%w: %v", ErrDatabaseNotFound, err)
+		}
+		return false, fmt.Errorf("consume account totp step: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // ListDomains returns all managed mail domains sorted alphabetically.
@@ -1277,15 +1315,16 @@ func (r *Repository) DeleteAccount(ctx context.Context, id int64) (*Account, err
 	return &deleted, nil
 }
 
-// ResetAccountTOTP clears the stored TOTP secret for an account so the user is
-// required to configure a new 2FA authenticator on their next sign-in.
+// ResetAccountTOTP clears the stored TOTP secret and replay step for an account
+// so the user is required to configure a new 2FA authenticator on their next sign-in.
 func (r *Repository) ResetAccountTOTP(ctx context.Context, id int64) (*Account, error) {
 	if id <= 0 {
 		return nil, ErrAccountNotFound
 	}
 	query := fmt.Sprintf(`
 		UPDATE %s
-		SET totp_secret = ''
+		SET totp_secret = '',
+		    totp_last_step = 0
 		WHERE id = $1
 		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 	`, r.accountTable)

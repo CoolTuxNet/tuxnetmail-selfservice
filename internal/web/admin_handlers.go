@@ -515,7 +515,6 @@ func (s *Server) handleAdminResetAccount2FA(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	s.totpReplay.Reset(resetAcc.ID)
 	s.logger.Info("admin_account_2fa_reset",
 		"admin", acc.Email(),
 		"account_id", resetAcc.ID,

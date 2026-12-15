@@ -358,4 +358,186 @@ func TestAdminResetTwoFA(t *testing.T) {
 	if store.accounts["alex.meier@example.net"].TOTPSecret != "" {
 		t.Fatal("expected admin totp_secret to be cleared after self-reset")
 	}
+	if store.accounts["alex.meier@example.net"].TOTPLastStep != 0 {
+		t.Fatalf("expected admin totp_last_step to be reset to 0, got %d", store.accounts["alex.meier@example.net"].TOTPLastStep)
+	}
+}
+
+func TestTwoFAVerifyReplayProtectionAcrossReplicas(t *testing.T) {
+	hasher := auth.NewHasher(auth.SchemeSHA512Crypt, 1000)
+	pwHash, err := hasher.Hash("ClusterPass!2026")
+	if err != nil {
+		t.Fatalf("Hash failed: %v", err)
+	}
+
+	// Shared database store behind two independent Kubernetes pod instances (podA & podB).
+	sharedStore := &mockStore{
+		accounts: map[string]*db.Account{
+			"alex.meier@example.net": {
+				ID:         2,
+				Username:   "alex.meier",
+				Domain:     "example.net",
+				Password:   pwHash,
+				Quota:      2048,
+				Enabled:    true,
+				Prefix:     "am-",
+				MaxAliases: 20,
+				Admin:      true,
+				TOTPSecret: testAdminTOTPSecret,
+			},
+			"clara.fischer@example.net": {
+				ID:         7,
+				Username:   "clara.fischer",
+				Domain:     "example.net",
+				Password:   pwHash,
+				Quota:      2048,
+				Enabled:    true,
+				Prefix:     "cf-",
+				MaxAliases: 20,
+				TOTPSecret: "",
+			},
+		},
+		domains: []string{"example.net"},
+	}
+
+	now := time.Unix(1700000600, 0)
+	podA := newTestServer(t, sharedStore)
+	podB := newTestServer(t, sharedStore)
+	podA.now = func() time.Time { return now }
+	podB.now = func() time.Time { return now }
+	handlerA := podA.Handler()
+	handlerB := podB.Handler()
+
+	// 1. Clara completes 2FA setup on Pod A -> totp_last_step is persisted in DB.
+	_, pendingSetupA := submitPasswordLogin(t, handlerA, "clara.fischer@example.net", "ClusterPass!2026")
+	reqSetupPage := httptest.NewRequest(http.MethodGet, "/2fa/setup", nil)
+	reqSetupPage.AddCookie(pendingSetupA)
+	recSetupPage := httptest.NewRecorder()
+	handlerA.ServeHTTP(recSetupPage, reqSetupPage)
+	secret := extractManualSecret(t, recSetupPage.Body.String())
+	setupCSRF := extractCSRF(t, recSetupPage.Body.String())
+
+	setupCode, err := auth.GenerateTOTPCode(secret, now)
+	if err != nil {
+		t.Fatalf("GenerateTOTPCode failed: %v", err)
+	}
+	reqSetupPost := httptest.NewRequest(http.MethodPost, "/2fa/setup", strings.NewReader(url.Values{
+		"csrf_token": {setupCSRF},
+		"code":       {setupCode},
+	}.Encode()))
+	reqSetupPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqSetupPost.AddCookie(pendingSetupA)
+	recSetupPost := httptest.NewRecorder()
+	handlerA.ServeHTTP(recSetupPost, reqSetupPost)
+	if recSetupPost.Code != http.StatusSeeOther || recSetupPost.Header().Get("Location") != "/" {
+		t.Fatalf("Pod A POST /2fa/setup = %d -> %q, want 303 -> /", recSetupPost.Code, recSetupPost.Header().Get("Location"))
+	}
+	expectedStep := now.Unix() / 30
+	if gotStep := sharedStore.accounts["clara.fischer@example.net"].TOTPLastStep; gotStep != expectedStep {
+		t.Fatalf("stored TOTPLastStep after setup = %d, want %d", gotStep, expectedStep)
+	}
+
+	// 2. Replaying the exact same 6-digit code against Pod B in the SAME 30s window MUST fail with 401.
+	_, pendingVerifyB := submitPasswordLogin(t, handlerB, "clara.fischer@example.net", "ClusterPass!2026")
+	reqVerifyPageB := httptest.NewRequest(http.MethodGet, "/2fa/verify", nil)
+	reqVerifyPageB.AddCookie(pendingVerifyB)
+	recVerifyPageB := httptest.NewRecorder()
+	handlerB.ServeHTTP(recVerifyPageB, reqVerifyPageB)
+	verifyCSRFB := extractCSRF(t, recVerifyPageB.Body.String())
+
+	reqReplayB := httptest.NewRequest(http.MethodPost, "/2fa/verify", strings.NewReader(url.Values{
+		"csrf_token": {verifyCSRFB},
+		"code":       {setupCode},
+	}.Encode()))
+	reqReplayB.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqReplayB.AddCookie(pendingVerifyB)
+	recReplayB := httptest.NewRecorder()
+	handlerB.ServeHTTP(recReplayB, reqReplayB)
+	if recReplayB.Code != http.StatusUnauthorized {
+		t.Fatalf("Pod B replay of setup code status = %d, want 401", recReplayB.Code)
+	}
+
+	// 3. Advancing clock by 30s allows login on Pod B, and immediately blocks replay on Pod A.
+	now = now.Add(30 * time.Second)
+	nextCode, err := auth.GenerateTOTPCode(secret, now)
+	if err != nil {
+		t.Fatalf("GenerateTOTPCode next step failed: %v", err)
+	}
+	reqNextB := httptest.NewRequest(http.MethodPost, "/2fa/verify", strings.NewReader(url.Values{
+		"csrf_token": {verifyCSRFB},
+		"code":       {nextCode},
+	}.Encode()))
+	reqNextB.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqNextB.AddCookie(pendingVerifyB)
+	recNextB := httptest.NewRecorder()
+	handlerB.ServeHTTP(recNextB, reqNextB)
+	if recNextB.Code != http.StatusSeeOther || recNextB.Header().Get("Location") != "/" {
+		t.Fatalf("Pod B POST /2fa/verify next step = %d -> %q, want 303 -> /", recNextB.Code, recNextB.Header().Get("Location"))
+	}
+
+	_, pendingVerifyA := submitPasswordLogin(t, handlerA, "clara.fischer@example.net", "ClusterPass!2026")
+	reqVerifyPageA := httptest.NewRequest(http.MethodGet, "/2fa/verify", nil)
+	reqVerifyPageA.AddCookie(pendingVerifyA)
+	recVerifyPageA := httptest.NewRecorder()
+	handlerA.ServeHTTP(recVerifyPageA, reqVerifyPageA)
+	verifyCSRFA := extractCSRF(t, recVerifyPageA.Body.String())
+
+	reqReplayA := httptest.NewRequest(http.MethodPost, "/2fa/verify", strings.NewReader(url.Values{
+		"csrf_token": {verifyCSRFA},
+		"code":       {nextCode},
+	}.Encode()))
+	reqReplayA.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqReplayA.AddCookie(pendingVerifyA)
+	recReplayA := httptest.NewRecorder()
+	handlerA.ServeHTTP(recReplayA, reqReplayA)
+	if recReplayA.Code != http.StatusUnauthorized {
+		t.Fatalf("Pod A replay of Pod B code status = %d, want 401", recReplayA.Code)
+	}
+
+	// 4. Admin resets Clara's 2FA on Pod A -> clears totp_last_step=0 so re-enrollment works immediately on Pod B.
+	adminCode, err := auth.GenerateTOTPCode(testAdminTOTPSecret, now)
+	if err != nil {
+		t.Fatalf("GenerateTOTPCode admin failed: %v", err)
+	}
+	_, pendingAdmin := submitPasswordLogin(t, handlerA, "alex.meier@example.net", "ClusterPass!2026")
+	reqAdminVerPage := httptest.NewRequest(http.MethodGet, "/2fa/verify", nil)
+	reqAdminVerPage.AddCookie(pendingAdmin)
+	recAdminVerPage := httptest.NewRecorder()
+	handlerA.ServeHTTP(recAdminVerPage, reqAdminVerPage)
+	reqAdminVer := httptest.NewRequest(http.MethodPost, "/2fa/verify", strings.NewReader(url.Values{
+		"csrf_token": {extractCSRF(t, recAdminVerPage.Body.String())},
+		"code":       {adminCode},
+	}.Encode()))
+	reqAdminVer.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqAdminVer.AddCookie(pendingAdmin)
+	recAdminVer := httptest.NewRecorder()
+	handlerA.ServeHTTP(recAdminVer, reqAdminVer)
+	var adminCookie *http.Cookie
+	for _, c := range recAdminVer.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			adminCookie = c
+		}
+	}
+	if adminCookie == nil {
+		t.Fatal("expected admin session cookie on Pod A")
+	}
+	reqAdminDash := httptest.NewRequest(http.MethodGet, "/admin/accounts", nil)
+	reqAdminDash.AddCookie(adminCookie)
+	recAdminDash := httptest.NewRecorder()
+	handlerA.ServeHTTP(recAdminDash, reqAdminDash)
+	adminCSRF := extractCSRF(t, recAdminDash.Body.String())
+
+	reqReset := httptest.NewRequest(http.MethodPost, "/admin/accounts/7/reset-2fa", strings.NewReader(url.Values{
+		"csrf_token": {adminCSRF},
+	}.Encode()))
+	reqReset.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqReset.AddCookie(adminCookie)
+	recReset := httptest.NewRecorder()
+	handlerA.ServeHTTP(recReset, reqReset)
+	if recReset.Code != http.StatusSeeOther {
+		t.Fatalf("Pod A reset-2fa status = %d, want 303", recReset.Code)
+	}
+	if sharedStore.accounts["clara.fischer@example.net"].TOTPLastStep != 0 {
+		t.Fatalf("expected TOTPLastStep=0 after admin reset, got %d", sharedStore.accounts["clara.fischer@example.net"].TOTPLastStep)
+	}
 }

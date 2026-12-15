@@ -20,8 +20,9 @@ CREATE TABLE IF NOT EXISTS vmail.accounts (
     sendonly    BOOLEAN      NOT NULL DEFAULT FALSE,
     prefix      VARCHAR(32)  NOT NULL DEFAULT '',
     max_aliases INTEGER      NOT NULL DEFAULT 20 CHECK (max_aliases >= 0),
-    admin       BOOLEAN      NOT NULL DEFAULT FALSE,
-    totp_secret VARCHAR(255) NOT NULL DEFAULT '',
+    admin          BOOLEAN      NOT NULL DEFAULT FALSE,
+    totp_secret    VARCHAR(255) NOT NULL DEFAULT '',
+    totp_last_step BIGINT       NOT NULL DEFAULT 0,
     UNIQUE (username, domain)
 );
 

@@ -8,7 +8,7 @@ A minimal, security-hardened Go web application packaged as a scratch-based OCI 
   - Users sign in with their full email address (e.g. `alex.meier@example.net`) against `vmail.account`. Disabled accounts and (by default) `sendonly` accounts such as `system_client` are rejected.
   - Every account is required to complete RFC 6238 TOTP 2FA (6 digits, 30-second window, SHA-1, compatible with Aegis, Bitwarden, FreeOTP, Google Authenticator, Apple Passwords, etc.).
   - If an account does not have 2FA configured yet (`totp_secret = ''`), the user is automatically redirected to `/2fa/setup` after password login to scan a locally generated QR code (or enter the manual Base32 setup key) and confirm a valid 6-digit code before gaining portal access.
-  - Sessions are cryptographically bound to both the account's password hash fingerprint and its stored TOTP secret fingerprint, with per-IP/account rate limiting, replay protection, and optional AES-256-GCM encryption at rest (`TOTP_ENCRYPTION_KEY`).
+  - Sessions are cryptographically bound to both the account's password hash fingerprint and its stored TOTP secret fingerprint, with per-IP/account rate limiting, database-backed cluster-wide replay protection (`totp_last_step`, safe across multiple Kubernetes replicas), and optional AES-256-GCM encryption at rest (`TOTP_ENCRYPTION_KEY`).
 - **Password Change**: Users must enter their current password, a new password, and confirm the new password.
   - Verifies `{SHA512-CRYPT}`, `{ARGON2ID}`, `{ARGON2I}`, `{BLF-CRYPT}`, and `{SSHA512}` hashes.
   - Writes Dovecot-compatible `{SHA512-CRYPT}` hashes by default (configurable to `ARGON2ID` or `BLF-CRYPT`).
@@ -49,16 +49,17 @@ Derived from `account.csv`, `aliases.cvs`, and `domain.cvs`:
 | Table | Columns | Notes |
 | --- | --- | --- |
 | `vmail.domain` | `id`, `domain` | Managed mail domains (e.g. `example.com`, `example.net`). |
-| `vmail.account` | `id`, `username`, `domain`, `password`, `quota`, `enabled`, `sendonly`, `prefix`, `max_aliases`, `admin`, `totp_secret` | Credentials stored as Dovecot `{SHA512-CRYPT}$6$...` hashes; `prefix` stores per-user alias prefixes (`am-`, `cf-`, `lw-`, or `""` for `system_client`); `max_aliases` (`INTEGER NOT NULL DEFAULT 20`) stores each user's individual self-service alias limit; `admin` (`BOOLEAN DEFAULT FALSE`) grants access to `/admin`; `totp_secret` (`VARCHAR(255) DEFAULT ''`) stores the user's TOTP secret (empty until 2FA setup is completed). |
+| `vmail.account` | `id`, `username`, `domain`, `password`, `quota`, `enabled`, `sendonly`, `prefix`, `max_aliases`, `admin`, `totp_secret`, `totp_last_step` | Credentials stored as Dovecot `{SHA512-CRYPT}$6$...` hashes; `prefix` stores per-user alias prefixes (`am-`, `cf-`, `lw-`, or `""` for `system_client`); `max_aliases` (`INTEGER NOT NULL DEFAULT 20`) stores each user's individual self-service alias limit; `admin` (`BOOLEAN DEFAULT FALSE`) grants access to `/admin`; `totp_secret` (`VARCHAR(255) DEFAULT ''`) stores the user's TOTP secret (empty until 2FA setup is completed); `totp_last_step` (`BIGINT NOT NULL DEFAULT 0`) tracks the last consumed 30-second TOTP time step for cluster-wide replay protection. |
 | `vmail.aliases` | `id`, `source_username`, `source_domain`, `destination_username`, `destination_domain`, `enabled` | Routes `source_username@source_domain` to `destination_username@destination_domain`. |
 | `vmail.tlspolicies` | `id`, `domain`, `policy`, `params` | **Optional.** Postfix outbound TLS policies (`none`, `may`, `encrypt`, `dane`, `dane-only`, `fingerprint`, `verify`, `secure`) and optional parameters per recipient domain. If omitted, the admin TLS Policies tab is hidden automatically. |
 
-### Adding the `admin`, `totp_secret`, and `max_aliases` Columns and `tlspolicies` Table to an Existing Database
+### Adding the `admin`, `totp_secret`, `totp_last_step`, and `max_aliases` Columns and `tlspolicies` Table to an Existing Database
 
 ```sql
 ALTER TABLE vmail.account
     ADD COLUMN IF NOT EXISTS admin BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(255) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS totp_last_step BIGINT NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS max_aliases INTEGER NOT NULL DEFAULT 20 CHECK (max_aliases >= 0);
 
 CREATE TABLE IF NOT EXISTS vmail.tlspolicies (
