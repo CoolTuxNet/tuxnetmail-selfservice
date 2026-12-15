@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"tuxnet-mail/internal/auth"
 	"tuxnet-mail/internal/config"
 	"tuxnet-mail/internal/db"
 	"tuxnet-mail/internal/version"
@@ -49,18 +50,41 @@ func main() {
 	defer repo.Close()
 	repo.SetDefaultMaxAliases(cfg.MaxUserAliases)
 
+	var initialAdmin *db.InitialAdmin
+	if cfg.InitialAdminEmail != "" {
+		hasher := auth.NewHasher(cfg.PasswordScheme, cfg.PasswordRounds)
+		pwHash, hashErr := hasher.Hash(cfg.InitialAdminPassword)
+		if hashErr != nil {
+			logger.Error("initial_admin_password_hash_failed", "error", hashErr)
+			os.Exit(1)
+		}
+		initialAdmin = &db.InitialAdmin{
+			Username:     cfg.InitialAdminUsername,
+			Domain:       cfg.InitialAdminDomain,
+			PasswordHash: pwHash,
+		}
+	}
+
 	initCtx, initCancel := context.WithTimeout(ctx, 15*time.Second)
-	createdTables, err := repo.EnsureSchema(initCtx, cfg.CreateTLSPoliciesTable)
+	initRes, err := repo.EnsureSchema(initCtx, cfg.CreateTLSPoliciesTable, initialAdmin)
 	initCancel()
 	if err != nil {
-		logger.Error("database_schema_init_failed", "error", err)
+		if errors.Is(err, db.ErrInitialAdminRequired) {
+			logger.Error("database_schema_init_failed",
+				"error", err,
+				"hint", "set INITIAL_ADMIN_EMAIL (valid email address) and INITIAL_ADMIN_PASSWORD when bootstrapping empty tables",
+			)
+		} else {
+			logger.Error("database_schema_init_failed", "error", err)
+		}
 		os.Exit(1)
 	}
-	if len(createdTables) > 0 {
+	if len(initRes.CreatedTables) > 0 {
 		logger.Info("database_schema_initialized",
 			"schema", cfg.DBSchema,
-			"created_tables", createdTables,
+			"created_tables", initRes.CreatedTables,
 			"create_tlspolicies_table", cfg.CreateTLSPoliciesTable,
+			"created_admin", initRes.CreatedAdminEmail,
 		)
 	}
 

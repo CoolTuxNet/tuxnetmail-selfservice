@@ -37,8 +37,9 @@ var (
 	ErrTOTPAlreadySet    = errors.New("two-factor authentication is already configured")
 	ErrTLSPolicyNotFound = errors.New("TLS policy not found")
 	ErrTLSPolicyExists   = errors.New("TLS policy for domain already exists")
-	ErrInvalidTLSPolicy  = errors.New("invalid TLS policy level")
-	ErrInvalidTLSParams  = errors.New("invalid TLS policy parameters")
+	ErrInvalidTLSPolicy     = errors.New("invalid TLS policy level")
+	ErrInvalidTLSParams     = errors.New("invalid TLS policy parameters")
+	ErrInitialAdminRequired = errors.New("initial admin email and password are required when creating the accounts table")
 )
 
 // DefaultMaxAliases is the default per-user maximum number of self-service aliases.
@@ -277,58 +278,139 @@ type tableDDLSpec struct {
 	ddl  string
 }
 
+// InitialAdmin describes the administrator account created when bootstrapping
+// the accounts table on an uninitialized database.
+type InitialAdmin struct {
+	Username     string
+	Domain       string
+	PasswordHash string
+}
+
+// SchemaInitResult summarizes the schema and seed actions performed by EnsureSchema.
+type SchemaInitResult struct {
+	CreatedTables     []string
+	CreatedAdminEmail string
+}
+
 // EnsureSchema checks whether the required database schema and tables exist and
 // creates any missing tables in dependency order (domain -> account -> aliases).
 // Creation of the optional tlspolicies table is controlled by createTLSPolicies.
 //
-// When all expected tables already exist, no DDL is executed so least-privilege
-// database roles without CREATE permissions continue to work seamlessly.
-func (r *Repository) EnsureSchema(ctx context.Context, createTLSPolicies bool) ([]string, error) {
+// When the accounts table is being created, initialAdmin must be provided and
+// the corresponding domain and administrator account are seeded atomically
+// inside the same transaction. When all expected tables already exist, no DDL
+// is executed so least-privilege database roles without CREATE permissions
+// continue to work seamlessly.
+func (r *Repository) EnsureSchema(ctx context.Context, createTLSPolicies bool, initialAdmin *InitialAdmin) (SchemaInitResult, error) {
 	// Fast read-only pre-check: avoid acquiring locks or running DDL when the
 	// schema and all requested tables are already present.
 	schemaExists, existing, err := r.inspectSchemaState(ctx, r.pool)
 	if err != nil {
-		return nil, err
+		return SchemaInitResult{}, err
 	}
 	if schemaExists && len(r.plannedTableCreates(existing, createTLSPolicies)) == 0 {
-		return nil, nil
+		return SchemaInitResult{}, nil
 	}
 
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("begin schema initialization transaction: %w", err)
+		return SchemaInitResult{}, fmt.Errorf("begin schema initialization transaction: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	// Serialize concurrent startup schema initialization across replicas.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaInitLockKey(r.schemaName)); err != nil {
-		return nil, fmt.Errorf("acquire schema initialization advisory lock: %w", err)
+		return SchemaInitResult{}, fmt.Errorf("acquire schema initialization advisory lock: %w", err)
 	}
 
 	schemaExists, existing, err = r.inspectSchemaState(ctx, tx)
 	if err != nil {
-		return nil, err
+		return SchemaInitResult{}, err
+	}
+
+	creatingAccountTable := !existing[r.accountTableName]
+	var adminUser, adminDomain, adminHash string
+	if creatingAccountTable {
+		adminUser, adminDomain, adminHash, err = validateInitialAdmin(initialAdmin)
+		if err != nil {
+			return SchemaInitResult{}, err
+		}
 	}
 
 	if !schemaExists {
 		if _, err := tx.Exec(ctx, schemaDDL(r.schemaName)); err != nil {
-			return nil, fmt.Errorf("create schema %q: %w", r.schemaName, err)
+			return SchemaInitResult{}, fmt.Errorf("create schema %q: %w", r.schemaName, err)
 		}
 	}
 
 	plans := r.plannedTableCreates(existing, createTLSPolicies)
-	created := make([]string, 0, len(plans))
+	res := SchemaInitResult{
+		CreatedTables: make([]string, 0, len(plans)),
+	}
 	for _, spec := range plans {
 		if _, err := tx.Exec(ctx, spec.ddl); err != nil {
-			return nil, fmt.Errorf("create table %s.%s: %w", r.schemaName, spec.name, err)
+			return SchemaInitResult{}, fmt.Errorf("create table %s.%s: %w", r.schemaName, spec.name, err)
 		}
-		created = append(created, spec.name)
+		res.CreatedTables = append(res.CreatedTables, spec.name)
+	}
+
+	if creatingAccountTable {
+		canonicalDomain, domErr := r.resolveDomainTx(ctx, tx, adminDomain)
+		if domErr != nil {
+			if !errors.Is(domErr, ErrDomainNotFound) {
+				return SchemaInitResult{}, domErr
+			}
+			if _, err := tx.Exec(ctx, seedDomainSQL(r.domainTable), adminDomain); err != nil {
+				return SchemaInitResult{}, fmt.Errorf("seed initial admin domain %q: %w", adminDomain, err)
+			}
+			canonicalDomain = adminDomain
+		}
+
+		defaultMax := r.defaultMaxAliases
+		if defaultMax <= 0 {
+			defaultMax = DefaultMaxAliases
+		}
+		if _, err := tx.Exec(ctx, seedInitialAdminSQL(r.accountTable), adminUser, canonicalDomain, adminHash, defaultMax); err != nil {
+			return SchemaInitResult{}, fmt.Errorf("seed initial admin account %s@%s: %w", adminUser, canonicalDomain, err)
+		}
+		res.CreatedAdminEmail = adminUser + "@" + canonicalDomain
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit schema initialization transaction: %w", err)
+		return SchemaInitResult{}, fmt.Errorf("commit schema initialization transaction: %w", err)
 	}
-	return created, nil
+	return res, nil
+}
+
+func validateInitialAdmin(admin *InitialAdmin) (username, domain, passwordHash string, err error) {
+	if admin == nil {
+		return "", "", "", ErrInitialAdminRequired
+	}
+	u, err := ValidateUsername(admin.Username)
+	if err != nil {
+		return "", "", "", fmt.Errorf("%w: %v", ErrInitialAdminRequired, err)
+	}
+	d, err := ValidateDomain(admin.Domain)
+	if err != nil {
+		return "", "", "", fmt.Errorf("%w: %v", ErrInitialAdminRequired, err)
+	}
+	pw := strings.TrimSpace(admin.PasswordHash)
+	if pw == "" {
+		return "", "", "", ErrInitialAdminRequired
+	}
+	return u, d, pw, nil
+}
+
+func seedDomainSQL(domainTable string) string {
+	return fmt.Sprintf(`INSERT INTO %s (domain) VALUES ($1) ON CONFLICT (domain) DO NOTHING`, domainTable)
+}
+
+func seedInitialAdminSQL(accountTable string) string {
+	return fmt.Sprintf(`
+		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, totp_secret)
+		VALUES ($1, $2, $3, 0, true, false, '', $4, true, '')
+		ON CONFLICT (username, domain) DO NOTHING
+	`, accountTable)
 }
 
 type queryRower interface {

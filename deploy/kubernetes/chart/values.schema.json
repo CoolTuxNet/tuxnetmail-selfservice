@@ -178,6 +178,10 @@
           ],
           "description": "Automatically create the optional tlspolicies table on startup if it does not exist (true/false, default: false)"
         },
+        "INITIAL_ADMIN_EMAIL": {
+          "type": "string",
+          "description": "Initial administrator email address (e.g. admin@example.net) created when bootstrapping an empty database (must be paired with INITIAL_ADMIN_PASSWORD)"
+        },
         "PASSWORD_SCHEME": {
           "type": "string",
           "enum": [
@@ -306,6 +310,10 @@
             "SESSION_SECRET": {
               "type": "string",
               "description": "Secret (>= 32 chars or >= 64 hex chars) for signing session and CSRF cookies"
+            },
+            "INITIAL_ADMIN_PASSWORD": {
+              "type": "string",
+              "description": "Password for the initial administrator account created when bootstrapping an empty database (must satisfy PASSWORD_MIN_LENGTH and be paired with INITIAL_ADMIN_EMAIL)"
             }
           },
           "additionalProperties": true

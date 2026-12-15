@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -359,6 +360,50 @@ func TestSchemaInitLockKey(t *testing.T) {
 	}
 	if k1 == k3 {
 		t.Fatalf("expected distinct schema init lock keys for different schemas, got %d", k1)
+	}
+}
+
+func TestValidateInitialAdminAndSeedSQL(t *testing.T) {
+	invalidCases := []*InitialAdmin{
+		nil,
+		{},
+		{Username: "", Domain: "example.net", PasswordHash: "{SHA512-CRYPT}$6$hash"},
+		{Username: "bad user", Domain: "example.net", PasswordHash: "{SHA512-CRYPT}$6$hash"},
+		{Username: "admin", Domain: "localhost", PasswordHash: "{SHA512-CRYPT}$6$hash"},
+		{Username: "admin", Domain: "example.net", PasswordHash: ""},
+		{Username: "admin", Domain: "example.net", PasswordHash: "   "},
+	}
+	for i, tc := range invalidCases {
+		if _, _, _, err := validateInitialAdmin(tc); !errors.Is(err, ErrInitialAdminRequired) {
+			t.Fatalf("case %d: validateInitialAdmin(%+v) err = %v, want ErrInitialAdminRequired", i, tc, err)
+		}
+	}
+
+	u, d, pw, err := validateInitialAdmin(&InitialAdmin{
+		Username:     " Admin.User ",
+		Domain:       " Example.NET ",
+		PasswordHash: " {SHA512-CRYPT}$6$hash ",
+	})
+	if err != nil {
+		t.Fatalf("validateInitialAdmin valid case unexpected error: %v", err)
+	}
+	if u != "admin.user" || d != "example.net" || pw != "{SHA512-CRYPT}$6$hash" {
+		t.Fatalf("validateInitialAdmin got (%q, %q, %q)", u, d, pw)
+	}
+
+	domSQL := seedDomainSQL(`"vmail"."domains"`)
+	if !strings.Contains(domSQL, `INSERT INTO "vmail"."domains" (domain) VALUES ($1) ON CONFLICT (domain) DO NOTHING`) {
+		t.Fatalf("unexpected seedDomainSQL: %s", domSQL)
+	}
+	accSQL := seedInitialAdminSQL(`"vmail"."accounts"`)
+	for _, wantSub := range []string{
+		`INSERT INTO "vmail"."accounts" (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, totp_secret)`,
+		`VALUES ($1, $2, $3, 0, true, false, '', $4, true, '')`,
+		`ON CONFLICT (username, domain) DO NOTHING`,
+	} {
+		if !strings.Contains(accSQL, wantSub) {
+			t.Fatalf("seedInitialAdminSQL missing %q:\n%s", wantSub, accSQL)
+		}
 	}
 }
 

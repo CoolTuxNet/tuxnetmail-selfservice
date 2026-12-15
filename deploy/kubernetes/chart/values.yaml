@@ -131,6 +131,10 @@ env:
   # Automatically create the optional tlspolicies table on startup if missing (true/false)
   CREATE_TLSPOLICIES_TABLE: "false"
 
+  # Initial administrator email address (e.g. "admin@example.net") used only when
+  # bootstrapping an empty database (must be paired with secret.data.INITIAL_ADMIN_PASSWORD)
+  INITIAL_ADMIN_EMAIL: ""
+
   # Dovecot hash scheme written on password change: SHA512-CRYPT, ARGON2ID, BLF-CRYPT
   PASSWORD_SCHEME: "SHA512-CRYPT"
 
@@ -208,6 +212,10 @@ secret:
     # REQUIRED in production. Secret (>= 32 chars or >= 64 hex chars) for signing
     # session and CSRF cookies. Generate with: openssl rand -hex 32
     SESSION_SECRET: ""
+
+    # Password for the initial administrator account created when bootstrapping an
+    # empty database (must satisfy PASSWORD_MIN_LENGTH and be paired with env.INITIAL_ADMIN_EMAIL)
+    INITIAL_ADMIN_PASSWORD: ""
 
 # ------------------------------------------------------------------------------
 # Additional Direct Environment Variables (Secrets / Downward API)

@@ -14,7 +14,7 @@ services:
       retries: 10
 
   tuxnet-mail:
-    image: git.cooltux.net/marko/tuxnetmail-selfservice:0.12.0
+    image: git.cooltux.net/marko/tuxnetmail-selfservice:0.13.0
     depends_on:
       postgres:
         condition: service_healthy
@@ -37,6 +37,8 @@ services:
       SESSION_SECRET: "dev-only-session-secret-change-in-production-0123456789"
       COOKIE_SECURE: "false"
       LOG_FORMAT: text
+      INITIAL_ADMIN_EMAIL: "alex.meier@example.net"
+      INITIAL_ADMIN_PASSWORD: "DevPassword!2026"
     read_only: true
     security_opt:
       - no-new-privileges:true

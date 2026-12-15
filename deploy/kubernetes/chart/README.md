@@ -190,6 +190,7 @@ The chart cleanly separates non-sensitive configuration from credentials:
 | `DB_TABLE_DOMAIN`         |       String       |    `"domain"`    | Domain table name in `DB_SCHEMA`.                                                           |
 | `DB_TABLE_TLSPOLICIES`    |       String       | `"tlspolicies"`  | Optional TLS policy table name in `DB_SCHEMA` (admin tab shown only if the table exists).   |
 | `CREATE_TLSPOLICIES_TABLE`|  String / Boolean  |    `"false"`     | Automatically create the optional `tlspolicies` table on startup if missing (`true`/`false`).|
+| `INITIAL_ADMIN_EMAIL`     |       String       |       `""`       | Initial administrator email address (e.g. `admin@example.net`) when bootstrapping tables.   |
 | `PASSWORD_SCHEME`         |       String       | `"SHA512-CRYPT"` | Dovecot hash scheme written on password change (`SHA512-CRYPT`, `ARGON2ID`, `BLF-CRYPT`).   |
 | `PASSWORD_ROUNDS`         |  String / Integer  |     `"5000"`     | Rounds for `SHA512-CRYPT` (`1000`–`999999999`).                                             |
 | `PASSWORD_MIN_LENGTH`     |  String / Integer  |      `"12"`      | Minimum character length for new passwords (`8`–`128`).                                     |
@@ -210,7 +211,8 @@ The chart cleanly separates non-sensitive configuration from credentials:
 | :--------------- | :----: | :-----: | :---------------------------------------------------------------------------------------------------------------- |
 | `DATABASE_URL`   | String |  `""`   | Full PostgreSQL URI (overrides `DB_*` fields when set).                                                           |
 | `DB_PASSWORD`    | String |  `""`   | PostgreSQL password (used when `DATABASE_URL` is unset).                                                          |
-| `SESSION_SECRET` | String |  `""`   | **Required in production.** Secret (>= 32 chars or >= 64 hex chars) for signing session and CSRF cookies.         |
+| `SESSION_SECRET`         | String |  `""`   | **Required in production.** Secret (>= 32 chars or >= 64 hex chars) for signing session and CSRF cookies.         |
+| `INITIAL_ADMIN_PASSWORD` | String |  `""`   | Password for the initial administrator account created when bootstrapping empty tables (paired with `INITIAL_ADMIN_EMAIL`). |
 
 ---
 

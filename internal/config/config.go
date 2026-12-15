@@ -10,9 +10,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
-var validSQLIdent = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+var (
+	validSQLIdent       = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+	validEmailLocalPart = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$`)
+	validDomainLabel    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	allDigitsRe         = regexp.MustCompile(`^[0-9]+$`)
+)
 
 // DefaultMaxUserAliases is the default maximum number of self-service aliases per user.
 const DefaultMaxUserAliases = 20
@@ -38,6 +44,12 @@ type Config struct {
 	DBTableDomain          string
 	DBTableTLSPolicies     string
 	CreateTLSPoliciesTable bool
+
+	// Initial administrator account created when bootstrapping empty tables.
+	InitialAdminEmail    string
+	InitialAdminUsername string
+	InitialAdminDomain   string
+	InitialAdminPassword string
 
 	// Password hashing settings.
 	PasswordScheme    string // SHA512-CRYPT (default), ARGON2ID, BLF-CRYPT
@@ -190,7 +202,68 @@ func Load() (*Config, error) {
 		}
 	}
 
+	adminEmailRaw := strings.TrimSpace(os.Getenv("INITIAL_ADMIN_EMAIL"))
+	adminPassRaw := os.Getenv("INITIAL_ADMIN_PASSWORD")
+	if adminEmailRaw != "" || adminPassRaw != "" {
+		if adminEmailRaw == "" {
+			return nil, fmt.Errorf("INITIAL_ADMIN_EMAIL must be set when INITIAL_ADMIN_PASSWORD is configured")
+		}
+		if strings.TrimSpace(adminPassRaw) == "" {
+			return nil, fmt.Errorf("INITIAL_ADMIN_PASSWORD must be set when INITIAL_ADMIN_EMAIL is configured")
+		}
+		adminUser, adminDomain, emailErr := parseAdminEmail(adminEmailRaw)
+		if emailErr != nil {
+			return nil, fmt.Errorf("invalid INITIAL_ADMIN_EMAIL %q: %w", adminEmailRaw, emailErr)
+		}
+		if utf8.RuneCountInString(adminPassRaw) < cfg.PasswordMinLength {
+			return nil, fmt.Errorf("invalid INITIAL_ADMIN_PASSWORD: must be at least %d characters long (PASSWORD_MIN_LENGTH)", cfg.PasswordMinLength)
+		}
+		maxPassBytes := 1024
+		if cfg.PasswordScheme == "BLF-CRYPT" {
+			maxPassBytes = 72
+		}
+		if len(adminPassRaw) > maxPassBytes {
+			return nil, fmt.Errorf("invalid INITIAL_ADMIN_PASSWORD: exceeds maximum length of %d bytes for %s", maxPassBytes, cfg.PasswordScheme)
+		}
+		cfg.InitialAdminUsername = adminUser
+		cfg.InitialAdminDomain = adminDomain
+		cfg.InitialAdminEmail = adminUser + "@" + adminDomain
+		cfg.InitialAdminPassword = adminPassRaw
+	}
+
 	return cfg, nil
+}
+
+func parseAdminEmail(raw string) (username, domain string, err error) {
+	cleaned := strings.ToLower(strings.TrimSpace(raw))
+	if cleaned == "" || strings.ContainsAny(cleaned, " \t\r\n") {
+		return "", "", fmt.Errorf("must be a valid email address (e.g. admin@example.net)")
+	}
+	parts := strings.Split(cleaned, "@")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", fmt.Errorf("must be a valid email address (e.g. admin@example.net)")
+	}
+	local, dom := parts[0], parts[1]
+	if len(local) > 64 || !validEmailLocalPart.MatchString(local) || strings.Contains(local, "..") {
+		return "", "", fmt.Errorf("invalid email username %q", local)
+	}
+	if len(dom) > 255 || strings.HasPrefix(dom, ".") || strings.HasSuffix(dom, ".") {
+		return "", "", fmt.Errorf("invalid email domain %q", dom)
+	}
+	labels := strings.Split(dom, ".")
+	if len(labels) < 2 {
+		return "", "", fmt.Errorf("invalid email domain %q", dom)
+	}
+	for _, label := range labels {
+		if !validDomainLabel.MatchString(label) {
+			return "", "", fmt.Errorf("invalid email domain %q", dom)
+		}
+	}
+	tld := labels[len(labels)-1]
+	if len(tld) < 2 || allDigitsRe.MatchString(tld) {
+		return "", "", fmt.Errorf("invalid email domain %q", dom)
+	}
+	return local, dom, nil
 }
 
 // ConnString returns the PostgreSQL connection URI.
