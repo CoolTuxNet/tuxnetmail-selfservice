@@ -189,6 +189,7 @@ The chart cleanly separates non-sensitive configuration from credentials:
 | `DB_TABLE_ALIASES`        |       String       |   `"aliases"`    | Aliases table name in `DB_SCHEMA`.                                                          |
 | `DB_TABLE_DOMAIN`         |       String       |    `"domain"`    | Domain table name in `DB_SCHEMA`.                                                           |
 | `DB_TABLE_TLSPOLICIES`    |       String       | `"tlspolicies"`  | Optional TLS policy table name in `DB_SCHEMA` (admin tab shown only if the table exists).   |
+| `CREATE_TLSPOLICIES_TABLE`|  String / Boolean  |    `"false"`     | Automatically create the optional `tlspolicies` table on startup if missing (`true`/`false`).|
 | `PASSWORD_SCHEME`         |       String       | `"SHA512-CRYPT"` | Dovecot hash scheme written on password change (`SHA512-CRYPT`, `ARGON2ID`, `BLF-CRYPT`).   |
 | `PASSWORD_ROUNDS`         |  String / Integer  |     `"5000"`     | Rounds for `SHA512-CRYPT` (`1000`–`999999999`).                                             |
 | `PASSWORD_MIN_LENGTH`     |  String / Integer  |      `"12"`      | Minimum character length for new passwords (`8`–`128`).                                     |

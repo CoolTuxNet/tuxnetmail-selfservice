@@ -172,6 +172,9 @@ type Repository struct {
 	domainTable          string
 	tlsPoliciesTable     string
 	schemaName           string
+	accountTableName     string
+	aliasesTableName     string
+	domainTableName      string
 	tlsPoliciesTableName string
 	defaultMaxAliases    int
 }
@@ -200,6 +203,22 @@ func NewRepository(ctx context.Context, connString string, tables TableNames) (*
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
 
+	schemaName := tables.Schema
+	if schemaName == "" {
+		schemaName = "vmail"
+	}
+	accountTableName := tables.Account
+	if accountTableName == "" {
+		accountTableName = "account"
+	}
+	aliasesTableName := tables.Aliases
+	if aliasesTableName == "" {
+		aliasesTableName = "aliases"
+	}
+	domainTableName := tables.Domain
+	if domainTableName == "" {
+		domainTableName = "domain"
+	}
 	tlsTableName := tables.TLSPolicies
 	if tlsTableName == "" {
 		tlsTableName = "tlspolicies"
@@ -207,11 +226,14 @@ func NewRepository(ctx context.Context, connString string, tables TableNames) (*
 
 	return &Repository{
 		pool:                 pool,
-		accountTable:         pgx.Identifier{tables.Schema, tables.Account}.Sanitize(),
-		aliasesTable:         pgx.Identifier{tables.Schema, tables.Aliases}.Sanitize(),
-		domainTable:          pgx.Identifier{tables.Schema, tables.Domain}.Sanitize(),
-		tlsPoliciesTable:     pgx.Identifier{tables.Schema, tlsTableName}.Sanitize(),
-		schemaName:           tables.Schema,
+		accountTable:         pgx.Identifier{schemaName, accountTableName}.Sanitize(),
+		aliasesTable:         pgx.Identifier{schemaName, aliasesTableName}.Sanitize(),
+		domainTable:          pgx.Identifier{schemaName, domainTableName}.Sanitize(),
+		tlsPoliciesTable:     pgx.Identifier{schemaName, tlsTableName}.Sanitize(),
+		schemaName:           schemaName,
+		accountTableName:     accountTableName,
+		aliasesTableName:     aliasesTableName,
+		domainTableName:      domainTableName,
 		tlsPoliciesTableName: tlsTableName,
 		defaultMaxAliases:    DefaultMaxAliases,
 	}, nil
@@ -248,6 +270,203 @@ func (r *Repository) Close() {
 // Ping checks PostgreSQL availability.
 func (r *Repository) Ping(ctx context.Context) error {
 	return r.pool.Ping(ctx)
+}
+
+type tableDDLSpec struct {
+	name string
+	ddl  string
+}
+
+// EnsureSchema checks whether the required database schema and tables exist and
+// creates any missing tables in dependency order (domain -> account -> aliases).
+// Creation of the optional tlspolicies table is controlled by createTLSPolicies.
+//
+// When all expected tables already exist, no DDL is executed so least-privilege
+// database roles without CREATE permissions continue to work seamlessly.
+func (r *Repository) EnsureSchema(ctx context.Context, createTLSPolicies bool) ([]string, error) {
+	// Fast read-only pre-check: avoid acquiring locks or running DDL when the
+	// schema and all requested tables are already present.
+	schemaExists, existing, err := r.inspectSchemaState(ctx, r.pool)
+	if err != nil {
+		return nil, err
+	}
+	if schemaExists && len(r.plannedTableCreates(existing, createTLSPolicies)) == 0 {
+		return nil, nil
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin schema initialization transaction: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// Serialize concurrent startup schema initialization across replicas.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaInitLockKey(r.schemaName)); err != nil {
+		return nil, fmt.Errorf("acquire schema initialization advisory lock: %w", err)
+	}
+
+	schemaExists, existing, err = r.inspectSchemaState(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+
+	if !schemaExists {
+		if _, err := tx.Exec(ctx, schemaDDL(r.schemaName)); err != nil {
+			return nil, fmt.Errorf("create schema %q: %w", r.schemaName, err)
+		}
+	}
+
+	plans := r.plannedTableCreates(existing, createTLSPolicies)
+	created := make([]string, 0, len(plans))
+	for _, spec := range plans {
+		if _, err := tx.Exec(ctx, spec.ddl); err != nil {
+			return nil, fmt.Errorf("create table %s.%s: %w", r.schemaName, spec.name, err)
+		}
+		created = append(created, spec.name)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit schema initialization transaction: %w", err)
+	}
+	return created, nil
+}
+
+type queryRower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func (r *Repository) inspectSchemaState(ctx context.Context, q queryRower) (bool, map[string]bool, error) {
+	var schemaExists bool
+	const schemaQuery = `
+		SELECT EXISTS (
+			SELECT 1
+			FROM pg_catalog.pg_namespace
+			WHERE nspname = $1
+		)
+	`
+	if err := q.QueryRow(ctx, schemaQuery, r.schemaName).Scan(&schemaExists); err != nil {
+		return false, nil, fmt.Errorf("check schema existence: %w", err)
+	}
+
+	existing := make(map[string]bool)
+	if !schemaExists {
+		return false, existing, nil
+	}
+
+	const tablesQuery = `
+		SELECT table_name
+		FROM information_schema.tables
+		WHERE table_schema = $1
+	`
+	rows, err := q.Query(ctx, tablesQuery, r.schemaName)
+	if err != nil {
+		return false, nil, fmt.Errorf("list existing tables in schema %q: %w", r.schemaName, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return false, nil, fmt.Errorf("scan existing table name: %w", err)
+		}
+		existing[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return false, nil, fmt.Errorf("iterate existing tables: %w", err)
+	}
+	return true, existing, nil
+}
+
+func (r *Repository) plannedTableCreates(existing map[string]bool, createTLSPolicies bool) []tableDDLSpec {
+	defaultMax := r.defaultMaxAliases
+	if defaultMax <= 0 {
+		defaultMax = DefaultMaxAliases
+	}
+
+	var plans []tableDDLSpec
+	if !existing[r.domainTableName] {
+		plans = append(plans, tableDDLSpec{
+			name: r.domainTableName,
+			ddl:  domainTableDDL(r.domainTable),
+		})
+	}
+	if !existing[r.accountTableName] {
+		plans = append(plans, tableDDLSpec{
+			name: r.accountTableName,
+			ddl:  accountTableDDL(r.accountTable, r.domainTable, defaultMax),
+		})
+	}
+	if !existing[r.aliasesTableName] {
+		plans = append(plans, tableDDLSpec{
+			name: r.aliasesTableName,
+			ddl:  aliasesTableDDL(r.aliasesTable, r.domainTable),
+		})
+	}
+	if createTLSPolicies && !existing[r.tlsPoliciesTableName] {
+		plans = append(plans, tableDDLSpec{
+			name: r.tlsPoliciesTableName,
+			ddl:  tlsPoliciesTableDDL(r.tlsPoliciesTable),
+		})
+	}
+	return plans
+}
+
+func schemaDDL(schemaName string) string {
+	return fmt.Sprintf(`CREATE SCHEMA IF NOT EXISTS %s`, pgx.Identifier{schemaName}.Sanitize())
+}
+
+func domainTableDDL(domainTable string) string {
+	return fmt.Sprintf(`
+		CREATE TABLE IF NOT EXISTS %s (
+			id     SERIAL PRIMARY KEY,
+			domain VARCHAR(255) NOT NULL UNIQUE
+		)
+	`, domainTable)
+}
+
+func accountTableDDL(accountTable, domainTable string, defaultMaxAliases int) string {
+	return fmt.Sprintf(`
+		CREATE TABLE IF NOT EXISTS %s (
+			id          SERIAL PRIMARY KEY,
+			username    VARCHAR(64)  NOT NULL,
+			domain      VARCHAR(255) NOT NULL REFERENCES %s (domain),
+			password    VARCHAR(255) NOT NULL,
+			quota       INTEGER      NOT NULL DEFAULT 0,
+			enabled     BOOLEAN      NOT NULL DEFAULT FALSE,
+			sendonly    BOOLEAN      NOT NULL DEFAULT FALSE,
+			prefix      VARCHAR(32)  NOT NULL DEFAULT '',
+			max_aliases INTEGER      NOT NULL DEFAULT %d CHECK (max_aliases >= 0),
+			admin       BOOLEAN      NOT NULL DEFAULT FALSE,
+			totp_secret VARCHAR(255) NOT NULL DEFAULT '',
+			UNIQUE (username, domain)
+		)
+	`, accountTable, domainTable, defaultMaxAliases)
+}
+
+func aliasesTableDDL(aliasesTable, domainTable string) string {
+	return fmt.Sprintf(`
+		CREATE TABLE IF NOT EXISTS %s (
+			id                   SERIAL PRIMARY KEY,
+			source_username      VARCHAR(64),
+			source_domain        VARCHAR(255) NOT NULL REFERENCES %s (domain),
+			destination_username VARCHAR(64)  NOT NULL,
+			destination_domain   VARCHAR(255) NOT NULL,
+			enabled              BOOLEAN      NOT NULL DEFAULT FALSE,
+			UNIQUE (source_username, source_domain, destination_username, destination_domain)
+		)
+	`, aliasesTable, domainTable)
+}
+
+func tlsPoliciesTableDDL(tlsPoliciesTable string) string {
+	return fmt.Sprintf(`
+		CREATE TABLE IF NOT EXISTS %s (
+			id     SERIAL PRIMARY KEY,
+			domain VARCHAR(255) NOT NULL UNIQUE,
+			policy VARCHAR(32)  NOT NULL CHECK (policy IN ('none', 'may', 'encrypt', 'dane', 'dane-only', 'fingerprint', 'verify', 'secure')),
+			params VARCHAR(255)
+		)
+	`, tlsPoliciesTable)
 }
 
 // GetAccountByEmail looks up a mail account case-insensitively by username and domain.
@@ -1890,5 +2109,14 @@ func aliasLimitLockKey(destUsername, destDomain string) int64 {
 	_, _ = h.Write([]byte(strings.ToLower(destUsername)))
 	_, _ = h.Write([]byte{'@'})
 	_, _ = h.Write([]byte(strings.ToLower(destDomain)))
+	return int64(h.Sum64())
+}
+
+// schemaInitLockKey derives a deterministic, case-insensitive 64-bit advisory
+// lock key namespaced to startup schema/table initialization.
+func schemaInitLockKey(schemaName string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("tuxnet-mail:schema-init:"))
+	_, _ = h.Write([]byte(strings.ToLower(schemaName)))
 	return int64(h.Sum64())
 }
