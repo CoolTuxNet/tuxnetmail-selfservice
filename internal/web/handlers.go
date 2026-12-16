@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -43,7 +44,26 @@ type Server struct {
 	adminTmpl       *template.Template
 	forbiddenTmpl   *template.Template
 	staticFS        fs.FS
+	aboutInfo       aboutFile
 	now             func() time.Time
+}
+
+type aboutFile struct {
+	Program     string            `json:"program"`
+	Description map[string]string `json:"description"`
+	Author      string            `json:"author"`
+	Contact     string            `json:"contact"`
+	Repository  string            `json:"repository"`
+	License     string            `json:"license"`
+}
+
+type aboutView struct {
+	Program     string
+	Description string
+	Author      string
+	Contact     string
+	Repository  string
+	License     string
 }
 
 type adminAccountForm struct {
@@ -87,6 +107,7 @@ type pageData struct {
 	PageTitle   string
 	CurrentPath string
 	AppVersion  string
+	About       aboutView
 	IsAdminPage bool
 	T           i18n.Messages
 	CSRFToken   string
@@ -180,6 +201,10 @@ func NewServer(cfg *config.Config, store db.Store, logger *slog.Logger) (*Server
 	if err != nil {
 		return nil, fmt.Errorf("init static fs: %w", err)
 	}
+	aboutInfo, err := loadAboutInfo(staticFS)
+	if err != nil {
+		return nil, fmt.Errorf("load static about.json: %w", err)
+	}
 	totpCipher, err := auth.NewTOTPCipher(cfg.TOTPEncryptionKey)
 	if err != nil {
 		return nil, fmt.Errorf("init TOTP cipher: %w", err)
@@ -202,8 +227,47 @@ func NewServer(cfg *config.Config, store db.Store, logger *slog.Logger) (*Server
 		adminTmpl:       adminTmpl,
 		forbiddenTmpl:   forbiddenTmpl,
 		staticFS:        staticFS,
+		aboutInfo:       aboutInfo,
 		now:             time.Now,
 	}, nil
+}
+
+func loadAboutInfo(staticFS fs.FS) (aboutFile, error) {
+	raw, err := fs.ReadFile(staticFS, "about.json")
+	if err != nil {
+		return aboutFile{}, err
+	}
+	var info aboutFile
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return aboutFile{}, err
+	}
+	info.Program = strings.TrimSpace(info.Program)
+	info.Author = strings.TrimSpace(info.Author)
+	info.Contact = strings.TrimSpace(info.Contact)
+	info.Repository = strings.TrimSpace(info.Repository)
+	info.License = strings.TrimSpace(info.License)
+	if !strings.HasPrefix(info.Repository, "https://") && !strings.HasPrefix(info.Repository, "http://") {
+		info.Repository = ""
+	}
+	return info, nil
+}
+
+func (s *Server) aboutForLang(lang string) aboutView {
+	desc := strings.TrimSpace(s.aboutInfo.Description[lang])
+	if desc == "" {
+		desc = strings.TrimSpace(s.aboutInfo.Description[i18n.LangEN])
+	}
+	if desc == "" {
+		desc = strings.TrimSpace(s.aboutInfo.Description[i18n.LangDE])
+	}
+	return aboutView{
+		Program:     s.aboutInfo.Program,
+		Description: desc,
+		Author:      s.aboutInfo.Author,
+		Contact:     s.aboutInfo.Contact,
+		Repository:  s.aboutInfo.Repository,
+		License:     s.aboutInfo.License,
+	}
 }
 
 // Handler builds the full HTTP handler chain with security headers and request logging.
@@ -1064,6 +1128,9 @@ func (s *Server) redirectSessionExpired(w http.ResponseWriter, r *http.Request, 
 func (s *Server) render(w http.ResponseWriter, tmpl *template.Template, status int, data pageData) {
 	if data.AppVersion == "" {
 		data.AppVersion = version.Display()
+	}
+	if data.About.Program == "" {
+		data.About = s.aboutForLang(data.T.Lang)
 	}
 	var buf bytes.Buffer
 	if err := tmpl.ExecuteTemplate(&buf, "layout", data); err != nil {

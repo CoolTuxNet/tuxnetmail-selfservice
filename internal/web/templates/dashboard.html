@@ -175,10 +175,22 @@
                 <button type="submit" class="btn btn-outline btn-sm">{{$.T.AliasActionActivate}}</button>
                 {{end}}
               </form>
-              <form method="post" action="/aliases/{{.ID}}/delete" class="inline-form">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <button type="submit" class="btn btn-danger btn-sm">{{$.T.AliasActionDelete}}</button>
-              </form>
+              <button type="button" class="btn btn-danger btn-sm" popovertarget="confirm-delete-self-alias-{{.ID}}">{{$.T.AliasActionDelete}}</button>
+              <div id="confirm-delete-self-alias-{{.ID}}" popover class="modal-popover" role="dialog" aria-modal="true" aria-labelledby="confirm-delete-self-alias-title-{{.ID}}">
+                <div class="modal-card">
+                  <div class="modal-header">
+                    <h3 id="confirm-delete-self-alias-title-{{.ID}}">{{$.T.ConfirmDeleteTitle}}</h3>
+                  </div>
+                  <p class="modal-body">{{$.T.ConfirmDeleteAliasPrompt}} <code class="alias-address">{{.SourceEmail}}</code>?</p>
+                  <div class="modal-actions">
+                    <button type="button" class="btn btn-outline btn-sm" popovertarget="confirm-delete-self-alias-{{.ID}}" popovertargetaction="hide">{{$.T.ModalCancel}}</button>
+                    <form method="post" action="/aliases/{{.ID}}/delete" class="inline-form">
+                      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      <button type="submit" class="btn btn-danger btn-sm">{{$.T.ConfirmDeleteButton}}</button>
+                    </form>
+                  </div>
+                </div>
+              </div>
             </div>
           </td>
         </tr>

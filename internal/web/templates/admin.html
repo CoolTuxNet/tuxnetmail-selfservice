@@ -222,10 +222,22 @@
               </form>
               {{end}}
               {{if ne .ID $.Account.ID}}
-              <form method="post" action="/admin/accounts/{{.ID}}/delete" class="inline-form">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <button type="submit" class="btn btn-danger btn-sm">{{$.T.AdminActionDelete}}</button>
-              </form>
+              <button type="button" class="btn btn-danger btn-sm" popovertarget="confirm-delete-account-{{.ID}}">{{$.T.AdminActionDelete}}</button>
+              <div id="confirm-delete-account-{{.ID}}" popover class="modal-popover" role="dialog" aria-modal="true" aria-labelledby="confirm-delete-account-title-{{.ID}}">
+                <div class="modal-card">
+                  <div class="modal-header">
+                    <h3 id="confirm-delete-account-title-{{.ID}}">{{$.T.ConfirmDeleteTitle}}</h3>
+                  </div>
+                  <p class="modal-body">{{$.T.ConfirmDeleteAccountPrompt}} <code class="alias-address">{{.Email}}</code>?</p>
+                  <div class="modal-actions">
+                    <button type="button" class="btn btn-outline btn-sm" popovertarget="confirm-delete-account-{{.ID}}" popovertargetaction="hide">{{$.T.ModalCancel}}</button>
+                    <form method="post" action="/admin/accounts/{{.ID}}/delete" class="inline-form">
+                      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      <button type="submit" class="btn btn-danger btn-sm">{{$.T.ConfirmDeleteButton}}</button>
+                    </form>
+                  </div>
+                </div>
+              </div>
               {{end}}
             </div>
           </td>
@@ -302,10 +314,22 @@
           <td class="col-actions">
             <div class="row-actions">
               <a href="/admin/domains?edit={{.ID}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
-              <form method="post" action="/admin/domains/{{.ID}}/delete" class="inline-form">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <button type="submit" class="btn btn-danger btn-sm">{{$.T.AdminActionDelete}}</button>
-              </form>
+              <button type="button" class="btn btn-danger btn-sm" popovertarget="confirm-delete-domain-{{.ID}}">{{$.T.AdminActionDelete}}</button>
+              <div id="confirm-delete-domain-{{.ID}}" popover class="modal-popover" role="dialog" aria-modal="true" aria-labelledby="confirm-delete-domain-title-{{.ID}}">
+                <div class="modal-card">
+                  <div class="modal-header">
+                    <h3 id="confirm-delete-domain-title-{{.ID}}">{{$.T.ConfirmDeleteTitle}}</h3>
+                  </div>
+                  <p class="modal-body">{{$.T.ConfirmDeleteDomainPrompt}} <code class="alias-address">{{.Domain}}</code>?</p>
+                  <div class="modal-actions">
+                    <button type="button" class="btn btn-outline btn-sm" popovertarget="confirm-delete-domain-{{.ID}}" popovertargetaction="hide">{{$.T.ModalCancel}}</button>
+                    <form method="post" action="/admin/domains/{{.ID}}/delete" class="inline-form">
+                      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      <button type="submit" class="btn btn-danger btn-sm">{{$.T.ConfirmDeleteButton}}</button>
+                    </form>
+                  </div>
+                </div>
+              </div>
             </div>
           </td>
         </tr>
@@ -452,10 +476,22 @@
           <td class="col-actions">
             <div class="row-actions">
               <a href="/admin/aliases?edit={{.ID}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
-              <form method="post" action="/admin/aliases/{{.ID}}/delete" class="inline-form">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <button type="submit" class="btn btn-danger btn-sm">{{$.T.AdminActionDelete}}</button>
-              </form>
+              <button type="button" class="btn btn-danger btn-sm" popovertarget="confirm-delete-admin-alias-{{.ID}}">{{$.T.AdminActionDelete}}</button>
+              <div id="confirm-delete-admin-alias-{{.ID}}" popover class="modal-popover" role="dialog" aria-modal="true" aria-labelledby="confirm-delete-admin-alias-title-{{.ID}}">
+                <div class="modal-card">
+                  <div class="modal-header">
+                    <h3 id="confirm-delete-admin-alias-title-{{.ID}}">{{$.T.ConfirmDeleteTitle}}</h3>
+                  </div>
+                  <p class="modal-body">{{$.T.ConfirmDeleteAliasPrompt}} <code class="alias-address">{{.SourceEmail}}</code> → <code class="alias-address">{{.DestinationEmail}}</code>?</p>
+                  <div class="modal-actions">
+                    <button type="button" class="btn btn-outline btn-sm" popovertarget="confirm-delete-admin-alias-{{.ID}}" popovertargetaction="hide">{{$.T.ModalCancel}}</button>
+                    <form method="post" action="/admin/aliases/{{.ID}}/delete" class="inline-form">
+                      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      <button type="submit" class="btn btn-danger btn-sm">{{$.T.ConfirmDeleteButton}}</button>
+                    </form>
+                  </div>
+                </div>
+              </div>
             </div>
           </td>
         </tr>
@@ -575,10 +611,22 @@
           <td class="col-actions">
             <div class="row-actions">
               <a href="/admin/tlspolicies?edit={{.ID}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
-              <form method="post" action="/admin/tlspolicies/{{.ID}}/delete" class="inline-form">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <button type="submit" class="btn btn-danger btn-sm">{{$.T.AdminActionDelete}}</button>
-              </form>
+              <button type="button" class="btn btn-danger btn-sm" popovertarget="confirm-delete-tlspolicy-{{.ID}}">{{$.T.AdminActionDelete}}</button>
+              <div id="confirm-delete-tlspolicy-{{.ID}}" popover class="modal-popover" role="dialog" aria-modal="true" aria-labelledby="confirm-delete-tlspolicy-title-{{.ID}}">
+                <div class="modal-card">
+                  <div class="modal-header">
+                    <h3 id="confirm-delete-tlspolicy-title-{{.ID}}">{{$.T.ConfirmDeleteTitle}}</h3>
+                  </div>
+                  <p class="modal-body">{{$.T.ConfirmDeleteTLSPolicyPrompt}} <code class="alias-address">{{.Domain}}</code>?</p>
+                  <div class="modal-actions">
+                    <button type="button" class="btn btn-outline btn-sm" popovertarget="confirm-delete-tlspolicy-{{.ID}}" popovertargetaction="hide">{{$.T.ModalCancel}}</button>
+                    <form method="post" action="/admin/tlspolicies/{{.ID}}/delete" class="inline-form">
+                      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      <button type="submit" class="btn btn-danger btn-sm">{{$.T.ConfirmDeleteButton}}</button>
+                    </form>
+                  </div>
+                </div>
+              </div>
             </div>
           </td>
         </tr>

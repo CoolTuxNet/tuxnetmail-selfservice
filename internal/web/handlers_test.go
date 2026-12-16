@@ -1541,3 +1541,100 @@ func TestSelfServiceAlphabeticalOrdering(t *testing.T) {
 		`>cf-zebra@alpha.org<`,
 	})
 }
+
+func TestAboutPopupAndDeleteConfirmationPopups(t *testing.T) {
+	store, password := newAdminTestStore(t)
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+
+	// 1. Static about.json file is served directly from /static/.
+	reqStatic := httptest.NewRequest(http.MethodGet, "/static/about.json", nil)
+	recStatic := httptest.NewRecorder()
+	handler.ServeHTTP(recStatic, reqStatic)
+	if recStatic.Code != http.StatusOK || !strings.Contains(recStatic.Body.String(), `"author"`) {
+		t.Fatalf("GET /static/about.json status=%d, expected 200 with author metadata", recStatic.Code)
+	}
+
+	adminCookie, _ := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
+	userCookie, _ := loginTestUser(t, handler, "clara.fischer@example.net", password, testUserTOTPSecret)
+
+	// 2. Topbar places About button between language selector (/lang) and logout (/logout)
+	// and renders About pop-up populated from static/about.json in both EN and DE.
+	for _, tc := range []struct {
+		lang       string
+		wantButton string
+		wantLabel  string
+		wantDesc   string
+	}{
+		{"en", `popovertarget="about-dialog">About</button>`, `<dt>Author</dt>`, "security-hardened Go web portal"},
+		{"de", `popovertarget="about-dialog">Über</button>`, `<dt>Autor</dt>`, "sicherheitsgehärtetes Go-Webportal"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Accept-Language", tc.lang)
+		req.AddCookie(userCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET / (%s) status = %d, want 200", tc.lang, rec.Code)
+		}
+		body := rec.Body.String()
+		assertSubstringsInOrder(t, body, []string{
+			`action="/lang"`,
+			tc.wantButton,
+			`action="/logout"`,
+		})
+		for _, want := range []string{
+			`id="about-dialog" popover`,
+			"TuxNet-Mail Self-Service Portal",
+			"Marko Oldenburg",
+			tc.wantLabel,
+			tc.wantDesc,
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("GET / (%s) missing %q in About pop-up", tc.lang, want)
+			}
+		}
+	}
+
+	// 3. Self-service alias deletion uses a confirmation context pop-up.
+	reqDash := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqDash.AddCookie(userCookie)
+	recDash := httptest.NewRecorder()
+	handler.ServeHTTP(recDash, reqDash)
+	dashBody := recDash.Body.String()
+	for _, want := range []string{
+		`popovertarget="confirm-delete-self-alias-2"`,
+		`id="confirm-delete-self-alias-2" popover`,
+		`action="/aliases/2/delete"`,
+	} {
+		if !strings.Contains(dashBody, want) {
+			t.Fatalf("dashboard missing self-service delete confirmation popup element %q", want)
+		}
+	}
+
+	// 4. All 4 admin table deletions use confirmation context pop-ups.
+	adminChecks := []struct {
+		path string
+		want []string
+	}{
+		{"/admin/accounts", []string{`popovertarget="confirm-delete-account-7"`, `id="confirm-delete-account-7" popover`, `action="/admin/accounts/7/delete"`}},
+		{"/admin/domains", []string{`popovertarget="confirm-delete-domain-2"`, `id="confirm-delete-domain-2" popover`, `action="/admin/domains/2/delete"`}},
+		{"/admin/aliases", []string{`popovertarget="confirm-delete-admin-alias-1"`, `id="confirm-delete-admin-alias-1" popover`, `action="/admin/aliases/1/delete"`}},
+		{"/admin/tlspolicies", []string{`popovertarget="confirm-delete-tlspolicy-1"`, `id="confirm-delete-tlspolicy-1" popover`, `action="/admin/tlspolicies/1/delete"`}},
+	}
+	for _, chk := range adminChecks {
+		req := httptest.NewRequest(http.MethodGet, chk.path, nil)
+		req.AddCookie(adminCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", chk.path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range chk.want {
+			if !strings.Contains(body, want) {
+				t.Fatalf("GET %s missing delete confirmation popup element %q", chk.path, want)
+			}
+		}
+	}
+}

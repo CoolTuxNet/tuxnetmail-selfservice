@@ -24,6 +24,19 @@ type Messages struct {
 	FooterNote  string
 	NavDashboard     string
 	NavAdmin         string
+	NavAbout         string
+	AboutAuthorLabel  string
+	AboutContactLabel string
+	AboutRepoLabel    string
+	AboutLicenseLabel string
+	ModalClose        string
+	ModalCancel       string
+	ConfirmDeleteTitle           string
+	ConfirmDeleteButton          string
+	ConfirmDeleteAliasPrompt     string
+	ConfirmDeleteAccountPrompt   string
+	ConfirmDeleteDomainPrompt    string
+	ConfirmDeleteTLSPolicyPrompt string
 	ForbiddenTitle   string
 	ForbiddenMessage string
 	BackToDashboard  string
@@ -305,9 +318,22 @@ var catalogs = map[string]Messages{
 		Logout:           "Abmelden",
 		SignedInAs:       "Angemeldet als",
 		FooterNote:       "TuxNet-Mail Kontoverwaltung",
-		NavDashboard:     "Self-Service",
-		NavAdmin:         "Admin",
-		ForbiddenTitle:   "Zugriff verweigert",
+		NavDashboard:                 "Self-Service",
+		NavAdmin:                     "Admin",
+		NavAbout:                     "Über",
+		AboutAuthorLabel:             "Autor",
+		AboutContactLabel:            "Kontakt",
+		AboutRepoLabel:               "Projektseite",
+		AboutLicenseLabel:            "Lizenz",
+		ModalClose:                   "Schließen",
+		ModalCancel:                  "Abbrechen",
+		ConfirmDeleteTitle:           "Löschen bestätigen",
+		ConfirmDeleteButton:          "Endgültig löschen",
+		ConfirmDeleteAliasPrompt:     "Möchtest du folgenden Alias wirklich löschen:",
+		ConfirmDeleteAccountPrompt:   "Möchtest du folgendes Konto wirklich löschen:",
+		ConfirmDeleteDomainPrompt:    "Möchtest du folgende Domain wirklich löschen:",
+		ConfirmDeleteTLSPolicyPrompt: "Möchtest du die TLS-Policy für folgende Domain wirklich löschen:",
+		ForbiddenTitle:               "Zugriff verweigert",
 		ForbiddenMessage: "Dieser Bereich ist ausschließlich für Administratoren zugänglich.",
 		BackToDashboard:  "Zurück zum Self-Service",
 
@@ -575,9 +601,22 @@ var catalogs = map[string]Messages{
 		Logout:           "Sign out",
 		SignedInAs:       "Signed in as",
 		FooterNote:       "TuxNet-Mail Account Management",
-		NavDashboard:     "Self-Service",
-		NavAdmin:         "Admin",
-		ForbiddenTitle:   "Access denied",
+		NavDashboard:                 "Self-Service",
+		NavAdmin:                     "Admin",
+		NavAbout:                     "About",
+		AboutAuthorLabel:             "Author",
+		AboutContactLabel:            "Contact",
+		AboutRepoLabel:               "Repository",
+		AboutLicenseLabel:            "License",
+		ModalClose:                   "Close",
+		ModalCancel:                  "Cancel",
+		ConfirmDeleteTitle:           "Confirm deletion",
+		ConfirmDeleteButton:          "Delete permanently",
+		ConfirmDeleteAliasPrompt:     "Are you sure you want to delete this alias:",
+		ConfirmDeleteAccountPrompt:   "Are you sure you want to delete this account:",
+		ConfirmDeleteDomainPrompt:    "Are you sure you want to delete this domain:",
+		ConfirmDeleteTLSPolicyPrompt: "Are you sure you want to delete the TLS policy for:",
+		ForbiddenTitle:               "Access denied",
 		ForbiddenMessage: "This section is restricted to administrators.",
 		BackToDashboard:  "Back to Self-Service",
 

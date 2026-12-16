@@ -39,6 +39,8 @@
           <button type="submit" class="btn btn-ghost btn-sm" aria-label="Switch language">{{.T.SwitchLabel}}</button>
         </form>
 
+        <button type="button" class="btn btn-ghost btn-sm" popovertarget="about-dialog">{{.T.NavAbout}}</button>
+
         {{if .Account}}
         <form method="post" action="/logout" class="inline-form">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -60,6 +62,47 @@
     <span class="footer-version">{{.AppVersion}}</span>
     {{end}}
   </footer>
+
+  <div id="about-dialog" popover class="modal-popover modal-popover-about" role="dialog" aria-modal="true" aria-labelledby="about-dialog-title">
+    <div class="modal-card">
+      <div class="about-brand">
+        <img class="about-logo" src="/static/TuxNet-Mail_logo.png" alt="{{.T.AppTitle}} Logo" width="48" height="48">
+        <div>
+          <h3 id="about-dialog-title">{{.About.Program}}</h3>
+          {{if .AppVersion}}
+          <span class="about-version">{{.AppVersion}}</span>
+          {{end}}
+        </div>
+      </div>
+
+      {{if .About.Description}}
+      <p class="modal-body">{{.About.Description}}</p>
+      {{end}}
+
+      <dl class="about-meta">
+        {{if .About.Author}}
+        <dt>{{.T.AboutAuthorLabel}}</dt>
+        <dd>{{.About.Author}}</dd>
+        {{end}}
+        {{if .About.Contact}}
+        <dt>{{.T.AboutContactLabel}}</dt>
+        <dd>{{.About.Contact}}</dd>
+        {{end}}
+        {{if .About.Repository}}
+        <dt>{{.T.AboutRepoLabel}}</dt>
+        <dd><a href="{{.About.Repository}}" target="_blank" rel="noopener noreferrer">{{.About.Repository}}</a></dd>
+        {{end}}
+        {{if .About.License}}
+        <dt>{{.T.AboutLicenseLabel}}</dt>
+        <dd>{{.About.License}}</dd>
+        {{end}}
+      </dl>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary btn-sm" popovertarget="about-dialog" popovertargetaction="hide">{{.T.ModalClose}}</button>
+      </div>
+    </div>
+  </div>
 </body>
 
 </html>

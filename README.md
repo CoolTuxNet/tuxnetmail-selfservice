@@ -1,6 +1,6 @@
 # TuxNet-Mail Self-Service Portal
 
-A minimal, security-hardened Go web application packaged as a scratch-based OCI container for **TuxNet-Mail** users backed by a PostgreSQL `vmail` database (following the [Thomas Leister Debian Trixie mailserver architecture](https://thomas-leister.de/mailserver-debian-trixie/) adapted to PostgreSQL).
+Minimal, security-hardened Go web portal for managing mail accounts, passwords, prefixed aliases, two-factor authentication (2FA), domains, TLS policies, and encrypted database backups for PostgreSQL-backed mail servers (following the [Thomas Leister Debian Trixie mailserver architecture](https://thomas-leister.de/mailserver-debian-trixie/) adapted to PostgreSQL).
 
 ## Features
 
@@ -46,12 +46,12 @@ A minimal, security-hardened Go web application packaged as a scratch-based OCI 
 
 Derived from `account.csv`, `aliases.cvs`, and `domain.cvs`:
 
-| Table | Columns | Notes |
-| --- | --- | --- |
-| `vmail.domain` | `id`, `domain` | Managed mail domains (e.g. `example.com`, `example.net`). |
-| `vmail.account` | `id`, `username`, `domain`, `password`, `quota`, `enabled`, `sendonly`, `prefix`, `max_aliases`, `admin`, `totp_secret`, `totp_last_step` | Credentials stored as Dovecot `{SHA512-CRYPT}$6$...` hashes; `prefix` stores per-user alias prefixes (`am-`, `cf-`, `lw-`, or `""` for `system_client`); `max_aliases` (`INTEGER NOT NULL DEFAULT 20`) stores each user's individual self-service alias limit; `admin` (`BOOLEAN DEFAULT FALSE`) grants access to `/admin`; `totp_secret` (`VARCHAR(255) DEFAULT ''`) stores the user's TOTP secret (empty until 2FA setup is completed); `totp_last_step` (`BIGINT NOT NULL DEFAULT 0`) tracks the last consumed 30-second TOTP time step for cluster-wide replay protection. |
-| `vmail.aliases` | `id`, `source_username`, `source_domain`, `destination_username`, `destination_domain`, `enabled` | Routes `source_username@source_domain` to `destination_username@destination_domain`. |
-| `vmail.tlspolicies` | `id`, `domain`, `policy`, `params` | **Optional.** Postfix outbound TLS policies (`none`, `may`, `encrypt`, `dane`, `dane-only`, `fingerprint`, `verify`, `secure`) and optional parameters per recipient domain. If omitted, the admin TLS Policies tab is hidden automatically. |
+| Table               | Columns                                                                                                                                   | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `vmail.domain`      | `id`, `domain`                                                                                                                            | Managed mail domains (e.g. `example.com`, `example.net`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `vmail.account`     | `id`, `username`, `domain`, `password`, `quota`, `enabled`, `sendonly`, `prefix`, `max_aliases`, `admin`, `totp_secret`, `totp_last_step` | Credentials stored as Dovecot `{SHA512-CRYPT}$6$...` hashes; `prefix` stores per-user alias prefixes (`am-`, `cf-`, `lw-`, or `""` for `system_client`); `max_aliases` (`INTEGER NOT NULL DEFAULT 20`) stores each user's individual self-service alias limit; `admin` (`BOOLEAN DEFAULT FALSE`) grants access to `/admin`; `totp_secret` (`VARCHAR(255) DEFAULT ''`) stores the user's TOTP secret (empty until 2FA setup is completed); `totp_last_step` (`BIGINT NOT NULL DEFAULT 0`) tracks the last consumed 30-second TOTP time step for cluster-wide replay protection. |
+| `vmail.aliases`     | `id`, `source_username`, `source_domain`, `destination_username`, `destination_domain`, `enabled`                                         | Routes `source_username@source_domain` to `destination_username@destination_domain`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `vmail.tlspolicies` | `id`, `domain`, `policy`, `params`                                                                                                        | **Optional.** Postfix outbound TLS policies (`none`, `may`, `encrypt`, `dane`, `dane-only`, `fingerprint`, `verify`, `secure`) and optional parameters per recipient domain. If omitted, the admin TLS Policies tab is hidden automatically.                                                                                                                                                                                                                                                                                                                                   |
 
 ### Adding the `admin`, `totp_secret`, `totp_last_step`, and `max_aliases` Columns and `tlspolicies` Table to an Existing Database
 
@@ -94,40 +94,40 @@ GRANT USAGE, SELECT ON SEQUENCE vmail.account_id_seq, vmail.domain_id_seq, vmail
 
 ## Configuration (Environment Variables)
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `LISTEN_ADDR` | `:8080` | HTTP listen address. |
-| `DATABASE_URL` | *(empty)* | Full PostgreSQL URI (overrides `DB_*` fields when set). |
-| `DB_HOST` | `localhost` | PostgreSQL host (used when `DATABASE_URL` is unset). |
-| `DB_PORT` | `5432` | PostgreSQL port. |
-| `DB_NAME` | `vmail` | PostgreSQL database name. |
-| `DB_USER` | `vmail` | PostgreSQL username. |
-| `DB_PASSWORD` | *(empty)* | PostgreSQL password. |
-| `DB_SSLMODE` | `prefer` | PostgreSQL SSL mode (`disable`, `prefer`, `require`, `verify-ca`, `verify-full`). |
-| `DB_SCHEMA` | `vmail` | PostgreSQL schema name. |
-| `DB_TABLE_ACCOUNT` | `account` | Account table name in `DB_SCHEMA`. |
-| `DB_TABLE_ALIASES` | `aliases` | Aliases table name in `DB_SCHEMA`. |
-| `DB_TABLE_DOMAIN` | `domain` | Domain table name in `DB_SCHEMA`. |
-| `DB_TABLE_TLSPOLICIES` | `tlspolicies` | Optional TLS policy table name in `DB_SCHEMA` (tab is shown only if the table exists). |
-| `CREATE_TLSPOLICIES_TABLE` | `false` | Automatically create the optional `tlspolicies` table on startup if it does not exist (`true`/`false`). Core tables (`domain`, `account`, `aliases`) are created automatically if missing. |
-| `INITIAL_ADMIN_EMAIL` | *(empty)* | Initial administrator email address (e.g. `admin@example.net`) created along with its domain when bootstrapping the accounts table. Required together with `INITIAL_ADMIN_PASSWORD` when initializing an empty database. |
-| `INITIAL_ADMIN_PASSWORD` | *(empty)* | Password for the initial administrator account (hashed with `PASSWORD_SCHEME`, must satisfy `PASSWORD_MIN_LENGTH`). Required together with `INITIAL_ADMIN_EMAIL` when initializing an empty database. |
-| `PASSWORD_SCHEME` | `SHA512-CRYPT` | Dovecot hash scheme written on password change (`SHA512-CRYPT`, `ARGON2ID`, `BLF-CRYPT`). |
-| `PASSWORD_ROUNDS` | `5000` | Rounds for `SHA512-CRYPT` (`1000`–`999999999`). |
-| `PASSWORD_MIN_LENGTH` | `12` | Minimum character length for new passwords (`8`–`128`). |
-| `SESSION_SECRET` | *(ephemeral)* | **Required in production.** Secret (>= 32 chars or >= 64 hex chars) for signing session/CSRF cookies. Generate with `openssl rand -hex 32`. |
-| `SESSION_TTL` | `8h` | Session lifetime (Go duration). |
-| `COOKIE_SECURE` | `true` | Set `Secure` attribute on cookies. Set to `false` only for local plain-HTTP development. |
-| `TRUST_PROXY_HEADERS` | `true` | Trust `X-Forwarded-For` / `X-Real-IP` for login rate limiting and logging. |
-| `ALLOW_SENDONLY_LOGIN` | `false` | Deny login for accounts with `sendonly = true` unless explicitly enabled. |
-| `REQUIRE_ALIAS_PREFIX` | `true` | Require non-empty `account.prefix` before allowing alias creation. |
-| `MAX_USER_ALIASES` | `20` | Default maximum number of self-service aliases per user (`1`–`10000`, used as default when creating accounts in `/admin/accounts` and as fallback when `max_aliases` is `NULL`). |
-| `TOTP_ISSUER` | `TuxNet-Mail` | Issuer label displayed in TOTP authenticator apps during 2FA setup. |
-| `TOTP_ENCRYPTION_KEY` | *(empty)* | Optional secret (>= 32 chars or >= 64 hex chars) enabling AES-256-GCM encryption at rest (`enc:v1:...`) for `totp_secret` values in PostgreSQL. |
-| `LOGIN_RATE_LIMIT_MAX` | `10` | Max login / 2FA verification attempts per window. |
-| `LOGIN_RATE_LIMIT_WINDOW` | `1m` | Sliding window duration for login rate limiting. |
-| `LOG_FORMAT` | `text` | Log output format (`text` or `json`). |
-| `LOG_LEVEL` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`). |
+| Variable                   | Default        | Description                                                                                                                                                                                                              |
+| -------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LISTEN_ADDR`              | `:8080`        | HTTP listen address.                                                                                                                                                                                                     |
+| `DATABASE_URL`             | *(empty)*      | Full PostgreSQL URI (overrides `DB_*` fields when set).                                                                                                                                                                  |
+| `DB_HOST`                  | `localhost`    | PostgreSQL host (used when `DATABASE_URL` is unset).                                                                                                                                                                     |
+| `DB_PORT`                  | `5432`         | PostgreSQL port.                                                                                                                                                                                                         |
+| `DB_NAME`                  | `vmail`        | PostgreSQL database name.                                                                                                                                                                                                |
+| `DB_USER`                  | `vmail`        | PostgreSQL username.                                                                                                                                                                                                     |
+| `DB_PASSWORD`              | *(empty)*      | PostgreSQL password.                                                                                                                                                                                                     |
+| `DB_SSLMODE`               | `prefer`       | PostgreSQL SSL mode (`disable`, `prefer`, `require`, `verify-ca`, `verify-full`).                                                                                                                                        |
+| `DB_SCHEMA`                | `vmail`        | PostgreSQL schema name.                                                                                                                                                                                                  |
+| `DB_TABLE_ACCOUNT`         | `account`      | Account table name in `DB_SCHEMA`.                                                                                                                                                                                       |
+| `DB_TABLE_ALIASES`         | `aliases`      | Aliases table name in `DB_SCHEMA`.                                                                                                                                                                                       |
+| `DB_TABLE_DOMAIN`          | `domain`       | Domain table name in `DB_SCHEMA`.                                                                                                                                                                                        |
+| `DB_TABLE_TLSPOLICIES`     | `tlspolicies`  | Optional TLS policy table name in `DB_SCHEMA` (tab is shown only if the table exists).                                                                                                                                   |
+| `CREATE_TLSPOLICIES_TABLE` | `false`        | Automatically create the optional `tlspolicies` table on startup if it does not exist (`true`/`false`). Core tables (`domain`, `account`, `aliases`) are created automatically if missing.                               |
+| `INITIAL_ADMIN_EMAIL`      | *(empty)*      | Initial administrator email address (e.g. `admin@example.net`) created along with its domain when bootstrapping the accounts table. Required together with `INITIAL_ADMIN_PASSWORD` when initializing an empty database. |
+| `INITIAL_ADMIN_PASSWORD`   | *(empty)*      | Password for the initial administrator account (hashed with `PASSWORD_SCHEME`, must satisfy `PASSWORD_MIN_LENGTH`). Required together with `INITIAL_ADMIN_EMAIL` when initializing an empty database.                    |
+| `PASSWORD_SCHEME`          | `SHA512-CRYPT` | Dovecot hash scheme written on password change (`SHA512-CRYPT`, `ARGON2ID`, `BLF-CRYPT`).                                                                                                                                |
+| `PASSWORD_ROUNDS`          | `5000`         | Rounds for `SHA512-CRYPT` (`1000`–`999999999`).                                                                                                                                                                          |
+| `PASSWORD_MIN_LENGTH`      | `12`           | Minimum character length for new passwords (`8`–`128`).                                                                                                                                                                  |
+| `SESSION_SECRET`           | *(ephemeral)*  | **Required in production.** Secret (>= 32 chars or >= 64 hex chars) for signing session/CSRF cookies. Generate with `openssl rand -hex 32`.                                                                              |
+| `SESSION_TTL`              | `8h`           | Session lifetime (Go duration).                                                                                                                                                                                          |
+| `COOKIE_SECURE`            | `true`         | Set `Secure` attribute on cookies. Set to `false` only for local plain-HTTP development.                                                                                                                                 |
+| `TRUST_PROXY_HEADERS`      | `true`         | Trust `X-Forwarded-For` / `X-Real-IP` for login rate limiting and logging.                                                                                                                                               |
+| `ALLOW_SENDONLY_LOGIN`     | `false`        | Deny login for accounts with `sendonly = true` unless explicitly enabled.                                                                                                                                                |
+| `REQUIRE_ALIAS_PREFIX`     | `true`         | Require non-empty `account.prefix` before allowing alias creation.                                                                                                                                                       |
+| `MAX_USER_ALIASES`         | `20`           | Default maximum number of self-service aliases per user (`1`–`10000`, used as default when creating accounts in `/admin/accounts` and as fallback when `max_aliases` is `NULL`).                                         |
+| `TOTP_ISSUER`              | `TuxNet-Mail`  | Issuer label displayed in TOTP authenticator apps during 2FA setup.                                                                                                                                                      |
+| `TOTP_ENCRYPTION_KEY`      | *(empty)*      | Optional secret (>= 32 chars or >= 64 hex chars) enabling AES-256-GCM encryption at rest (`enc:v1:...`) for `totp_secret` values in PostgreSQL.                                                                          |
+| `LOGIN_RATE_LIMIT_MAX`     | `10`           | Max login / 2FA verification attempts per window.                                                                                                                                                                        |
+| `LOGIN_RATE_LIMIT_WINDOW`  | `1m`           | Sliding window duration for login rate limiting.                                                                                                                                                                         |
+| `LOG_FORMAT`               | `text`         | Log output format (`text` or `json`).                                                                                                                                                                                    |
+| `LOG_LEVEL`                | `info`         | Log verbosity (`debug`, `info`, `warn`, `error`).                                                                                                                                                                        |
 
 ---
 

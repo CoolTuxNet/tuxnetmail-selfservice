@@ -1,0 +1,11 @@
+{
+  "program": "TuxNet-Mail Self-Service Portal",
+  "description": {
+    "de": "Minimalistisches, sicherheitsgehärtetes Go-Webportal zur Verwaltung von E-Mail-Postfächern, Passwörtern, Präfix-Aliasen, Zwei-Faktor-Authentifizierung (2FA), Domains, TLS-Policies und verschlüsselten Datenbank-Backups für PostgreSQL-basierte Mailserver.",
+    "en": "Minimal, security-hardened Go web portal for managing mail accounts, passwords, prefixed aliases, two-factor authentication (2FA), domains, TLS policies, and encrypted database backups for PostgreSQL-backed mail servers."
+  },
+  "author": "Marko Oldenburg",
+  "contact": "development@cooltux.net",
+  "repository": "https://git.cooltux.net/marko/tuxnetmail-selfservice",
+  "license": "GNU General Public License v3.0 (GPL-3.0-or-later)"
+}
