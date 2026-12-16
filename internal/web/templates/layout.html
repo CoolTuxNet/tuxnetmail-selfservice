@@ -8,7 +8,7 @@
   <meta name="color-scheme" content="light dark">
   <title>{{.PageTitle}} — {{.T.AppTitle}}</title>
   <link rel="icon" type="image/jpeg" href="/static/TuxNet-Mail_logo.png">
-  <link rel="stylesheet" href="/static/style.css{{if .StyleHash}}?v={{.StyleHash}}{{end}}">
+  <link rel="stylesheet" href="/static/style.css?v={{.StyleHash}}">
 </head>
 
 <body>
@@ -25,7 +25,7 @@
       <div class="topbar-actions">
         {{if and .Account .Account.Admin}}
         <nav class="nav-links" aria-label="Navigation">
-          <a href="/" class="nav-link{{if eq .CurrentPath " /"}} nav-link-active{{end}}">{{.T.NavDashboard}}</a>
+          <a href="/" class="nav-link{{if eq .CurrentPath "/"}} nav-link-active{{end}}">{{.T.NavDashboard}}</a>
           <a href="/admin/accounts" class="nav-link{{if .IsAdminPage}} nav-link-active{{end}}">{{.T.NavAdmin}}</a>
         </nav>
         {{end}}

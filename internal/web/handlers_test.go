@@ -1603,6 +1603,8 @@ func TestAboutPopupAndDeleteConfirmationPopups(t *testing.T) {
 			`id="about-dialog" popover`,
 			"TuxNet-Mail Self-Service Portal",
 			"Marko Oldenburg",
+			"<dt>GitHub</dt>",
+			"https://github.com/CoolTuxNet/tuxnetmail-selfservice",
 			tc.wantLabel,
 			tc.wantDesc,
 		} {

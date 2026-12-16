@@ -57,7 +57,7 @@ type aboutFile struct {
 	Author      string            `json:"author"`
 	Contact     string            `json:"contact"`
 	Repository  string            `json:"repository"`
-	GitHub		string            `json:"github"`
+	GitHub      string            `json:"github"`
 	License     string            `json:"license"`
 }
 
@@ -67,6 +67,7 @@ type aboutView struct {
 	Author      string
 	Contact     string
 	Repository  string
+	GitHub      string
 	License     string
 }
 
@@ -264,9 +265,13 @@ func loadAboutInfo(staticFS fs.FS) (aboutFile, error) {
 	info.Author = strings.TrimSpace(info.Author)
 	info.Contact = strings.TrimSpace(info.Contact)
 	info.Repository = strings.TrimSpace(info.Repository)
+	info.GitHub = strings.TrimSpace(info.GitHub)
 	info.License = strings.TrimSpace(info.License)
 	if !strings.HasPrefix(info.Repository, "https://") && !strings.HasPrefix(info.Repository, "http://") {
 		info.Repository = ""
+	}
+	if !strings.HasPrefix(info.GitHub, "https://") && !strings.HasPrefix(info.GitHub, "http://") {
+		info.GitHub = ""
 	}
 	return info, nil
 }
@@ -285,6 +290,7 @@ func (s *Server) aboutForLang(lang string) aboutView {
 		Author:      s.aboutInfo.Author,
 		Contact:     s.aboutInfo.Contact,
 		Repository:  s.aboutInfo.Repository,
+		GitHub:      s.aboutInfo.GitHub,
 		License:     s.aboutInfo.License,
 	}
 }
