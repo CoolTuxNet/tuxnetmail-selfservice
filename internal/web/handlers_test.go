@@ -1555,6 +1555,20 @@ func TestAboutPopupAndDeleteConfirmationPopups(t *testing.T) {
 		t.Fatalf("GET /static/about.json status=%d, expected 200 with author metadata", recStatic.Code)
 	}
 
+	// Verify stylesheet declares light/dark color-scheme and dark-mode popover styling.
+	reqCSS := httptest.NewRequest(http.MethodGet, "/static/style.css?v="+srv.styleHash, nil)
+	recCSS := httptest.NewRecorder()
+	handler.ServeHTTP(recCSS, reqCSS)
+	if recCSS.Code != http.StatusOK {
+		t.Fatalf("GET /static/style.css status=%d, want 200", recCSS.Code)
+	}
+	cssBody := recCSS.Body.String()
+	for _, want := range []string{"color-scheme: light dark;", "--modal-backdrop:", ".modal-popover::backdrop"} {
+		if !strings.Contains(cssBody, want) {
+			t.Fatalf("style.css missing dark-mode popover rule %q", want)
+		}
+	}
+
 	adminCookie, _ := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
 	userCookie, _ := loginTestUser(t, handler, "clara.fischer@example.net", password, testUserTOTPSecret)
 
@@ -1584,6 +1598,8 @@ func TestAboutPopupAndDeleteConfirmationPopups(t *testing.T) {
 			`action="/logout"`,
 		})
 		for _, want := range []string{
+			`<meta name="color-scheme" content="light dark">`,
+			`/static/style.css?v=` + srv.styleHash,
 			`id="about-dialog" popover`,
 			"TuxNet-Mail Self-Service Portal",
 			"Marko Oldenburg",

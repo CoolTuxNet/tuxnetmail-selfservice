@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light dark;
   --bg: #f4f6f9;
   --surface: #ffffff;
   --surface-muted: #f0f3f7;
@@ -9,6 +10,7 @@
   --primary: #0d7a71;
   --primary-hover: #0a635c;
   --primary-text: #ffffff;
+  --link: #0d7a71;
   --success-bg: #e8f7f1;
   --success-border: #9bd9c1;
   --success-text: #0f5132;
@@ -24,6 +26,9 @@
   --admin-bg: #f3ecfe;
   --admin-border: #cfb4f8;
   --admin-text: #5628a8;
+  --modal-border: #d8e0ea;
+  --modal-backdrop: rgba(15, 23, 42, 0.52);
+  --modal-shadow: 0 18px 42px rgba(15, 23, 42, 0.28);
   --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
   --radius: 10px;
 }
@@ -40,6 +45,7 @@
     --primary: #1c998d;
     --primary-hover: #24b0a3;
     --primary-text: #071917;
+    --link: #2bb5a7;
     --success-bg: #112c22;
     --success-border: #1f5c45;
     --success-text: #8de6c0;
@@ -55,6 +61,9 @@
     --admin-bg: #26193c;
     --admin-border: #55358a;
     --admin-text: #d4b6ff;
+    --modal-border: #364556;
+    --modal-backdrop: rgba(0, 0, 0, 0.72);
+    --modal-shadow: 0 22px 54px rgba(0, 0, 0, 0.7);
     --shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
   }
 }
@@ -816,34 +825,49 @@ select:focus {
   margin-top: 0.85rem;
 }
 
+[popover].modal-popover,
 .modal-popover {
   margin: auto;
   padding: 0;
-  border: none;
+  border: 0;
   background: transparent;
+  background-color: transparent;
   color: var(--text);
-  max-width: min(440px, calc(100vw - 2rem));
-  width: 100%;
+  color-scheme: inherit;
+  width: min(440px, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
   overflow: visible;
   text-align: left;
   white-space: normal;
 }
 
+[popover].modal-popover-about,
 .modal-popover-about {
-  max-width: min(500px, calc(100vw - 2rem));
+  width: min(500px, calc(100vw - 2rem));
 }
 
 .modal-popover::backdrop {
   background: rgba(15, 23, 42, 0.52);
+  background: var(--modal-backdrop, rgba(15, 23, 42, 0.52));
   backdrop-filter: blur(2px);
+}
+
+@media (prefers-color-scheme: dark) {
+  .modal-popover::backdrop {
+    background: rgba(0, 0, 0, 0.72);
+  }
 }
 
 .modal-card {
   background: var(--surface);
-  border: 1px solid var(--border);
+  background-color: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--modal-border);
   border-radius: var(--radius);
-  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.28);
+  box-shadow: var(--modal-shadow);
   padding: 1.35rem 1.5rem;
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
 }
 
 .modal-header {
@@ -858,6 +882,7 @@ select:focus {
   margin: 0;
   font-size: 1.08rem;
   letter-spacing: -0.01em;
+  color: var(--text);
 }
 
 .modal-body {
@@ -868,12 +893,30 @@ select:focus {
   overflow-wrap: anywhere;
 }
 
+.modal-body code {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.08rem 0.35rem;
+  color: var(--text);
+}
+
 .modal-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 0.6rem;
   flex-wrap: wrap;
+}
+
+.modal-actions .btn-danger {
+  background: var(--error-bg);
+  color: var(--error-text);
+  border-color: var(--error-border);
+}
+
+.modal-actions .btn-danger:hover {
+  border-color: var(--error-text);
 }
 
 .about-brand {
@@ -899,6 +942,7 @@ select:focus {
   margin: 0;
   font-size: 1.1rem;
   letter-spacing: -0.015em;
+  color: var(--text);
 }
 
 .about-version {
@@ -934,7 +978,7 @@ select:focus {
 }
 
 .about-meta a {
-  color: var(--primary);
+  color: var(--link);
   text-decoration: none;
 }
 

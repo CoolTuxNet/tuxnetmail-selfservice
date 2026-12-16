@@ -3,7 +3,9 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +46,7 @@ type Server struct {
 	adminTmpl       *template.Template
 	forbiddenTmpl   *template.Template
 	staticFS        fs.FS
+	styleHash       string
 	aboutInfo       aboutFile
 	now             func() time.Time
 }
@@ -107,6 +110,7 @@ type pageData struct {
 	PageTitle   string
 	CurrentPath string
 	AppVersion  string
+	StyleHash   string
 	About       aboutView
 	IsAdminPage bool
 	T           i18n.Messages
@@ -205,6 +209,10 @@ func NewServer(cfg *config.Config, store db.Store, logger *slog.Logger) (*Server
 	if err != nil {
 		return nil, fmt.Errorf("load static about.json: %w", err)
 	}
+	styleHash, err := computeAssetHash(staticFS, "style.css")
+	if err != nil {
+		return nil, fmt.Errorf("hash static style.css: %w", err)
+	}
 	totpCipher, err := auth.NewTOTPCipher(cfg.TOTPEncryptionKey)
 	if err != nil {
 		return nil, fmt.Errorf("init TOTP cipher: %w", err)
@@ -227,9 +235,19 @@ func NewServer(cfg *config.Config, store db.Store, logger *slog.Logger) (*Server
 		adminTmpl:       adminTmpl,
 		forbiddenTmpl:   forbiddenTmpl,
 		staticFS:        staticFS,
+		styleHash:       styleHash,
 		aboutInfo:       aboutInfo,
 		now:             time.Now,
 	}, nil
+}
+
+func computeAssetHash(staticFS fs.FS, name string) (string, error) {
+	raw, err := fs.ReadFile(staticFS, name)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:6]), nil
 }
 
 func loadAboutInfo(staticFS fs.FS) (aboutFile, error) {
@@ -1128,6 +1146,9 @@ func (s *Server) redirectSessionExpired(w http.ResponseWriter, r *http.Request, 
 func (s *Server) render(w http.ResponseWriter, tmpl *template.Template, status int, data pageData) {
 	if data.AppVersion == "" {
 		data.AppVersion = version.Display()
+	}
+	if data.StyleHash == "" {
+		data.StyleHash = s.styleHash
 	}
 	if data.About.Program == "" {
 		data.About = s.aboutForLang(data.T.Lang)
