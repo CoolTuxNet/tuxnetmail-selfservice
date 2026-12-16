@@ -541,3 +541,256 @@ func TestTwoFAVerifyReplayProtectionAcrossReplicas(t *testing.T) {
 		t.Fatalf("expected TOTPLastStep=0 after admin reset, got %d", sharedStore.accounts["clara.fischer@example.net"].TOTPLastStep)
 	}
 }
+
+func TestMandatoryInitialPasswordChangeOnFirstLogin(t *testing.T) {
+	store, adminPassword := newAdminTestStore(t)
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+
+	// 1. Admin creates a new user account -> MustChangePassword is automatically true.
+	adminCookie, adminCSRF := loginTestUser(t, handler, "alex.meier@example.net", adminPassword, testAdminTOTPSecret)
+	fixedNow := time.Unix(1700001000, 0)
+	srv.now = func() time.Time { return fixedNow }
+	formCreate := url.Values{
+		"csrf_token":       {adminCSRF},
+		"username":         {"new.user"},
+		"domain":           {"example.net"},
+		"password":         {"InitialTemp!2026"},
+		"confirm_password": {"InitialTemp!2026"},
+		"quota":            {"2048"},
+		"prefix":           {"nu-"},
+		"max_aliases":      {"20"},
+		"enabled":          {"true"},
+		"admin":            {"true"},
+	}
+	reqCreate := httptest.NewRequest(http.MethodPost, "/admin/accounts", strings.NewReader(formCreate.Encode()))
+	reqCreate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCreate.AddCookie(adminCookie)
+	recCreate := httptest.NewRecorder()
+	handler.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusSeeOther || recCreate.Header().Get("Location") != "/admin/accounts" {
+		t.Fatalf("admin create user = %d -> %q, want 303 -> /admin/accounts", recCreate.Code, recCreate.Header().Get("Location"))
+	}
+	newAcc := store.accounts["new.user@example.net"]
+	if newAcc == nil || !newAcc.MustChangePassword {
+		t.Fatalf("expected newly created user to require initial password change, got %+v", newAcc)
+	}
+
+	// Admin accounts list shows the password-change-required badge for the new user.
+	reqAdminList := httptest.NewRequest(http.MethodGet, "/admin/accounts", nil)
+	reqAdminList.Header.Set("Accept-Language", "en")
+	reqAdminList.AddCookie(adminCookie)
+	recAdminList := httptest.NewRecorder()
+	handler.ServeHTTP(recAdminList, reqAdminList)
+	if !strings.Contains(recAdminList.Body.String(), "Password change required") {
+		t.Fatal("expected Password change required badge in admin accounts table")
+	}
+
+	// 2. New user signs in for the first time -> completes mandatory 2FA setup -> immediately redirected to /password/change.
+	recLogin, pendingCookie := submitPasswordLogin(t, handler, "new.user@example.net", "InitialTemp!2026")
+	if recLogin.Code != http.StatusSeeOther || recLogin.Header().Get("Location") != "/2fa/setup" || pendingCookie == nil {
+		t.Fatalf("first POST /login = %d -> %q, want 303 -> /2fa/setup", recLogin.Code, recLogin.Header().Get("Location"))
+	}
+	reqSetupPage := httptest.NewRequest(http.MethodGet, "/2fa/setup", nil)
+	reqSetupPage.AddCookie(pendingCookie)
+	recSetupPage := httptest.NewRecorder()
+	handler.ServeHTTP(recSetupPage, reqSetupPage)
+	setupCSRF := extractCSRF(t, recSetupPage.Body.String())
+	manualSecret := extractManualSecret(t, recSetupPage.Body.String())
+
+	setupCode, err := auth.GenerateTOTPCode(manualSecret, fixedNow)
+	if err != nil {
+		t.Fatalf("GenerateTOTPCode failed: %v", err)
+	}
+	reqSetupPost := httptest.NewRequest(http.MethodPost, "/2fa/setup", strings.NewReader(url.Values{
+		"csrf_token": {setupCSRF},
+		"code":       {setupCode},
+	}.Encode()))
+	reqSetupPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqSetupPost.AddCookie(pendingCookie)
+	recSetupPost := httptest.NewRecorder()
+	handler.ServeHTTP(recSetupPost, reqSetupPost)
+	if recSetupPost.Code != http.StatusSeeOther || recSetupPost.Header().Get("Location") != "/password/change" {
+		t.Fatalf("POST /2fa/setup for new user = %d -> %q, want 303 -> /password/change", recSetupPost.Code, recSetupPost.Header().Get("Location"))
+	}
+
+	var initialSessCookie *http.Cookie
+	for _, c := range recSetupPost.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			initialSessCookie = c
+		}
+	}
+	if initialSessCookie == nil {
+		t.Fatal("expected session cookie after 2FA setup")
+	}
+
+	// 3. Trying to bypass /password/change and access /, /aliases, /admin/accounts, or /admin/domains bounces to /password/change.
+	for _, bypass := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/"},
+		{http.MethodGet, "/login"},
+		{http.MethodGet, "/2fa/setup"},
+		{http.MethodGet, "/admin/accounts"},
+		{http.MethodPost, "/aliases"},
+		{http.MethodPost, "/admin/domains"},
+	} {
+		req := httptest.NewRequest(bypass.method, bypass.path, nil)
+		req.AddCookie(initialSessCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/password/change" {
+			t.Fatalf("%s %s while MustChangePassword=true got %d -> %q, want 303 -> /password/change",
+				bypass.method, bypass.path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+
+	// 4. GET /password/change renders the initial password change form with the 2FA notice and without admin nav links.
+	reqPwPage := httptest.NewRequest(http.MethodGet, "/password/change", nil)
+	reqPwPage.Header.Set("Accept-Language", "en")
+	for _, c := range recSetupPost.Result().Cookies() {
+		if c.Name == auth.SessionCookieName || c.Name == auth.FlashCookieName {
+			reqPwPage.AddCookie(c)
+		}
+	}
+	recPwPage := httptest.NewRecorder()
+	handler.ServeHTTP(recPwPage, reqPwPage)
+	if recPwPage.Code != http.StatusOK {
+		t.Fatalf("GET /password/change status = %d, want 200", recPwPage.Code)
+	}
+	pwPageBody := recPwPage.Body.String()
+	if !strings.Contains(pwPageBody, `action="/password/change"`) ||
+		!strings.Contains(pwPageBody, "Change initial password") ||
+		!strings.Contains(pwPageBody, "Please change your initial password now.") {
+		t.Fatal("expected initial password change form and 2FA setup notice on GET /password/change")
+	}
+	if strings.Contains(pwPageBody, `href="/admin/accounts"`) {
+		t.Fatal("admin nav links must be hidden until initial password is changed")
+	}
+	pwCSRF := extractCSRF(t, pwPageBody)
+
+	// 5. Validation errors (wrong current password, same as initial password, too short, mismatch) return 400 and keep flag set.
+	for _, tc := range []struct {
+		name    string
+		cur     string
+		newPw   string
+		confirm string
+	}{
+		{"bad_current", "WrongTemp!2026", "MyPersonalPass!2026", "MyPersonalPass!2026"},
+		{"same_password", "InitialTemp!2026", "InitialTemp!2026", "InitialTemp!2026"},
+		{"too_short", "InitialTemp!2026", "short123", "short123"},
+		{"mismatch", "InitialTemp!2026", "MyPersonalPass!2026", "DifferentPass!2026"},
+	} {
+		form := url.Values{
+			"csrf_token":       {pwCSRF},
+			"current_password": {tc.cur},
+			"new_password":     {tc.newPw},
+			"confirm_password": {tc.confirm},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/password/change", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(initialSessCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /password/change (%s) status = %d, want 400", tc.name, rec.Code)
+		}
+		if !store.accounts["new.user@example.net"].MustChangePassword {
+			t.Fatalf("MustChangePassword must remain true after failed %s attempt", tc.name)
+		}
+	}
+
+	// 6. Language switcher preserves /password/change.
+	reqLang := httptest.NewRequest(http.MethodPost, "/lang", strings.NewReader(url.Values{
+		"lang": {"de"},
+		"next": {"/password/change"},
+	}.Encode()))
+	reqLang.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recLang := httptest.NewRecorder()
+	handler.ServeHTTP(recLang, reqLang)
+	if recLang.Code != http.StatusSeeOther || recLang.Header().Get("Location") != "/password/change" {
+		t.Fatalf("POST /lang next=/password/change = %d -> %q, want 303 -> /password/change", recLang.Code, recLang.Header().Get("Location"))
+	}
+
+	// 7. Submitting a valid new password updates password hash, clears MustChangePassword, rotates session, and redirects to /.
+	validForm := url.Values{
+		"csrf_token":       {pwCSRF},
+		"current_password": {"InitialTemp!2026"},
+		"new_password":     {"MyPersonalPass!2026"},
+		"confirm_password": {"MyPersonalPass!2026"},
+	}
+	reqGoodPw := httptest.NewRequest(http.MethodPost, "/password/change", strings.NewReader(validForm.Encode()))
+	reqGoodPw.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqGoodPw.AddCookie(initialSessCookie)
+	recGoodPw := httptest.NewRecorder()
+	handler.ServeHTTP(recGoodPw, reqGoodPw)
+	if recGoodPw.Code != http.StatusSeeOther || recGoodPw.Header().Get("Location") != "/" {
+		t.Fatalf("POST /password/change valid = %d -> %q, want 303 -> /", recGoodPw.Code, recGoodPw.Header().Get("Location"))
+	}
+	if store.accounts["new.user@example.net"].MustChangePassword {
+		t.Fatal("expected MustChangePassword=false after successful initial password change")
+	}
+
+	var rotatedSessCookie *http.Cookie
+	for _, c := range recGoodPw.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			rotatedSessCookie = c
+		}
+	}
+	if rotatedSessCookie == nil {
+		t.Fatal("expected rotated session cookie after initial password change")
+	}
+
+	// Old session cookie (bound to initial password hash) is now rejected.
+	reqOldSess := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqOldSess.AddCookie(initialSessCookie)
+	recOldSess := httptest.NewRecorder()
+	handler.ServeHTTP(recOldSess, reqOldSess)
+	if recOldSess.Code != http.StatusSeeOther || recOldSess.Header().Get("Location") != "/login" {
+		t.Fatalf("old session cookie after initial password change = %d -> %q, want 303 -> /login", recOldSess.Code, recOldSess.Header().Get("Location"))
+	}
+
+	// New session cookie accesses / and /admin/accounts normally, and /password/change redirects to /.
+	reqDash := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqDash.AddCookie(rotatedSessCookie)
+	recDash := httptest.NewRecorder()
+	handler.ServeHTTP(recDash, reqDash)
+	if recDash.Code != http.StatusOK {
+		t.Fatalf("GET / after initial password change status = %d, want 200", recDash.Code)
+	}
+	reqPwDone := httptest.NewRequest(http.MethodGet, "/password/change", nil)
+	reqPwDone.AddCookie(rotatedSessCookie)
+	recPwDone := httptest.NewRecorder()
+	handler.ServeHTTP(recPwDone, reqPwDone)
+	if recPwDone.Code != http.StatusSeeOther || recPwDone.Header().Get("Location") != "/" {
+		t.Fatalf("GET /password/change after completion = %d -> %q, want 303 -> /", recPwDone.Code, recPwDone.Header().Get("Location"))
+	}
+
+	// 8. Existing user with 2FA enabled whose admin forces MustChangePassword must still pass /2fa/verify before /password/change.
+	store.accounts["clara.fischer@example.net"].MustChangePassword = true
+	recClaraLogin, claraPending := submitPasswordLogin(t, handler, "clara.fischer@example.net", adminPassword)
+	if recClaraLogin.Code != http.StatusSeeOther || recClaraLogin.Header().Get("Location") != "/2fa/verify" || claraPending == nil {
+		t.Fatalf("POST /login for 2FA-enabled user with MustChangePassword = %d -> %q, want 303 -> /2fa/verify", recClaraLogin.Code, recClaraLogin.Header().Get("Location"))
+	}
+	reqClaraVerPage := httptest.NewRequest(http.MethodGet, "/2fa/verify", nil)
+	reqClaraVerPage.AddCookie(claraPending)
+	recClaraVerPage := httptest.NewRecorder()
+	handler.ServeHTTP(recClaraVerPage, reqClaraVerPage)
+	claraCode, err := auth.GenerateTOTPCode(testUserTOTPSecret, fixedNow.Add(30*time.Second))
+	if err != nil {
+		t.Fatalf("GenerateTOTPCode clara failed: %v", err)
+	}
+	srv.now = func() time.Time { return fixedNow.Add(30 * time.Second) }
+	reqClaraVer := httptest.NewRequest(http.MethodPost, "/2fa/verify", strings.NewReader(url.Values{
+		"csrf_token": {extractCSRF(t, recClaraVerPage.Body.String())},
+		"code":       {claraCode},
+	}.Encode()))
+	reqClaraVer.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqClaraVer.AddCookie(claraPending)
+	recClaraVer := httptest.NewRecorder()
+	handler.ServeHTTP(recClaraVer, reqClaraVer)
+	if recClaraVer.Code != http.StatusSeeOther || recClaraVer.Header().Get("Location") != "/password/change" {
+		t.Fatalf("POST /2fa/verify with MustChangePassword=true = %d -> %q, want 303 -> /password/change", recClaraVer.Code, recClaraVer.Header().Get("Location"))
+	}
+}

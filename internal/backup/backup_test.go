@@ -30,10 +30,11 @@ func sampleSnapshot() *db.BackupSnapshot {
 				Enabled:    true,
 				SendOnly:   false,
 				Prefix:     "am-",
-				MaxAliases:   25,
-				Admin:        true,
-				TOTPSecret:   "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
-				TOTPLastStep: 56666680,
+				MaxAliases:         25,
+				Admin:              true,
+				MustChangePassword: true,
+				TOTPSecret:         "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+				TOTPLastStep:       56666680,
 			},
 		},
 		Aliases: []db.Alias{
@@ -97,6 +98,7 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 	if len(got.Accounts) != 1 || got.Accounts[0].Password != snap.Accounts[0].Password ||
 		got.Accounts[0].TOTPSecret != snap.Accounts[0].TOTPSecret ||
 		got.Accounts[0].TOTPLastStep != 56666680 ||
+		!got.Accounts[0].MustChangePassword ||
 		got.Accounts[0].MaxAliases != 25 || !got.Accounts[0].Admin {
 		t.Fatalf("unexpected accounts: %+v", got.Accounts)
 	}

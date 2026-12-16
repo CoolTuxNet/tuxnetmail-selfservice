@@ -46,7 +46,11 @@ func (s *Server) authenticatePending2FA(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) handleTwoFASetupPage(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := s.authenticate(w, r); ok {
+	if _, acc, ok := s.authenticate(w, r); ok {
+		if acc.MustChangePassword {
+			http.Redirect(w, r, "/password/change", http.StatusSeeOther)
+			return
+		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -152,6 +156,15 @@ func (s *Server) handleTwoFASetupSubmit(w http.ResponseWriter, r *http.Request) 
 	}
 
 	s.logger.Info("twofa_setup_completed", "email", acc.Email(), "remote_ip", clientIP)
+	if acc.MustChangePassword {
+		s.sessions.SetFlash(w, auth.Flash{
+			Section: "global",
+			Kind:    "success",
+			Message: t.SuccessTwoFAEnabledChangePassword,
+		})
+		http.Redirect(w, r, "/password/change", http.StatusSeeOther)
+		return
+	}
 	s.sessions.SetFlash(w, auth.Flash{
 		Section: "global",
 		Kind:    "success",
@@ -161,7 +174,11 @@ func (s *Server) handleTwoFASetupSubmit(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleTwoFAVerifyPage(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := s.authenticate(w, r); ok {
+	if _, acc, ok := s.authenticate(w, r); ok {
+		if acc.MustChangePassword {
+			http.Redirect(w, r, "/password/change", http.StatusSeeOther)
+			return
+		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -264,6 +281,10 @@ func (s *Server) handleTwoFAVerifySubmit(w http.ResponseWriter, r *http.Request)
 	}
 
 	s.logger.Info("login_succeeded", "email", acc.Email(), "remote_ip", clientIP, "twofa", true)
+	if acc.MustChangePassword {
+		http.Redirect(w, r, "/password/change", http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

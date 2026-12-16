@@ -412,7 +412,7 @@ func TestAdminAccountsCRUD(t *testing.T) {
 	if !ok {
 		t.Fatal("expected alice.smith@example.com in store")
 	}
-	if alice.Quota != 4096 || alice.Prefix != "as-" || alice.MaxAliases != 35 || !alice.Enabled || alice.SendOnly || alice.Admin {
+	if alice.Quota != 4096 || alice.Prefix != "as-" || alice.MaxAliases != 35 || !alice.Enabled || alice.SendOnly || alice.Admin || !alice.MustChangePassword {
 		t.Fatalf("unexpected created account fields: %+v", alice)
 	}
 	verified, err := auth.VerifyPassword("AliceSecret!2026", alice.Password)

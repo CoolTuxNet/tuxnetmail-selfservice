@@ -311,11 +311,12 @@ func TestPlannedTableCreatesAndDDL(t *testing.T) {
 	for _, wantSub := range []string{
 		`CREATE TABLE IF NOT EXISTS "custom_mail"."accounts"`,
 		`REFERENCES "custom_mail"."domains" (domain)`,
-		`max_aliases    INTEGER`,
+		`max_aliases          INTEGER`,
 		`DEFAULT 20`,
-		`admin          BOOLEAN`,
-		`totp_secret    VARCHAR(255)`,
-		`totp_last_step BIGINT`,
+		`admin                BOOLEAN`,
+		`must_change_password BOOLEAN`,
+		`totp_secret          VARCHAR(255)`,
+		`totp_last_step       BIGINT`,
 	} {
 		if !strings.Contains(plansCore[1].ddl, wantSub) {
 			t.Fatalf("account DDL missing %q:\n%s", wantSub, plansCore[1].ddl)
@@ -401,8 +402,8 @@ func TestValidateInitialAdminAndSeedSQL(t *testing.T) {
 	}
 	accSQL := seedInitialAdminSQL(`"vmail"."accounts"`)
 	for _, wantSub := range []string{
-		`INSERT INTO "vmail"."accounts" (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, totp_secret, totp_last_step)`,
-		`VALUES ($1, $2, $3, 0, true, false, '', $4, true, '', 0)`,
+		`INSERT INTO "vmail"."accounts" (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, must_change_password, totp_secret, totp_last_step)`,
+		`VALUES ($1, $2, $3, 0, true, false, '', $4, true, true, '', 0)`,
 		`ON CONFLICT (username, domain) DO NOTHING`,
 	} {
 		if !strings.Contains(accSQL, wantSub) {

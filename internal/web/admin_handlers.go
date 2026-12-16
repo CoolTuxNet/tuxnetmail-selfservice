@@ -38,6 +38,10 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request, isPost boo
 		}
 		return nil, nil, t, false
 	}
+	if acc.MustChangePassword {
+		http.Redirect(w, r, "/password/change", http.StatusSeeOther)
+		return nil, nil, t, false
+	}
 	if !acc.Admin {
 		s.logger.Warn("admin_access_denied",
 			"email", acc.Email(),
@@ -93,16 +97,17 @@ func (s *Server) handleAdminAccountsPage(w http.ResponseWriter, r *http.Request)
 				}
 			} else {
 				form = &adminAccountForm{
-					IsEdit:     true,
-					ID:         rec.ID,
-					Username:   rec.Username,
-					Domain:     rec.Domain,
-					Quota:      strconv.Itoa(rec.Quota),
-					Prefix:     rec.Prefix,
-					MaxAliases: strconv.Itoa(rec.MaxAliases),
-					Enabled:    rec.Enabled,
-					SendOnly:   rec.SendOnly,
-					Admin:      rec.Admin,
+					IsEdit:             true,
+					ID:                 rec.ID,
+					Username:           rec.Username,
+					Domain:             rec.Domain,
+					Quota:              strconv.Itoa(rec.Quota),
+					Prefix:             rec.Prefix,
+					MaxAliases:         strconv.Itoa(rec.MaxAliases),
+					Enabled:            rec.Enabled,
+					SendOnly:           rec.SendOnly,
+					Admin:              rec.Admin,
+					MustChangePassword: rec.MustChangePassword,
 				}
 			}
 		}
@@ -195,15 +200,16 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 	}
 
 	created, err := s.store.CreateAccount(r.Context(), db.Account{
-		Username:   username,
-		Domain:     domain,
-		Password:   hash,
-		Quota:      quota,
-		Enabled:    form.Enabled,
-		SendOnly:   form.SendOnly,
-		Prefix:     prefix,
-		MaxAliases: maxAliases,
-		Admin:      form.Admin,
+		Username:           username,
+		Domain:             domain,
+		Password:           hash,
+		Quota:              quota,
+		Enabled:            form.Enabled,
+		SendOnly:           form.SendOnly,
+		Prefix:             prefix,
+		MaxAliases:         maxAliases,
+		Admin:              form.Admin,
+		MustChangePassword: true,
 	})
 	if err != nil {
 		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
@@ -339,17 +345,23 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 		}
 	}
 
+	mustChangePassword := form.MustChangePassword
+	if accountID == acc.ID {
+		mustChangePassword = acc.MustChangePassword
+	}
+
 	updated, err := s.store.UpdateAccount(r.Context(), db.Account{
-		ID:         accountID,
-		Username:   username,
-		Domain:     domain,
-		Password:   newHash,
-		Quota:      quota,
-		Enabled:    form.Enabled,
-		SendOnly:   form.SendOnly,
-		Prefix:     prefix,
-		MaxAliases: maxAliases,
-		Admin:      form.Admin,
+		ID:                 accountID,
+		Username:           username,
+		Domain:             domain,
+		Password:           newHash,
+		Quota:              quota,
+		Enabled:            form.Enabled,
+		SendOnly:           form.SendOnly,
+		Prefix:             prefix,
+		MaxAliases:         maxAliases,
+		Admin:              form.Admin,
+		MustChangePassword: mustChangePassword,
 	}, updatePassword)
 	if err != nil {
 		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
@@ -1839,16 +1851,17 @@ func validateAdminAliasForm(t i18n.Messages, form adminAliasForm) (db.Alias, str
 
 func readAdminAccountForm(r *http.Request, isEdit bool, id int64) adminAccountForm {
 	return adminAccountForm{
-		IsEdit:     isEdit,
-		ID:         id,
-		Username:   strings.TrimSpace(r.FormValue("username")),
-		Domain:     strings.ToLower(strings.TrimSpace(r.FormValue("domain"))),
-		Quota:      strings.TrimSpace(r.FormValue("quota")),
-		Prefix:     strings.TrimSpace(r.FormValue("prefix")),
-		MaxAliases: strings.TrimSpace(r.FormValue("max_aliases")),
-		Enabled:    parseFormCheckbox(r, "enabled"),
-		SendOnly:   parseFormCheckbox(r, "sendonly"),
-		Admin:      parseFormCheckbox(r, "admin"),
+		IsEdit:             isEdit,
+		ID:                 id,
+		Username:           strings.TrimSpace(r.FormValue("username")),
+		Domain:             strings.ToLower(strings.TrimSpace(r.FormValue("domain"))),
+		Quota:              strings.TrimSpace(r.FormValue("quota")),
+		Prefix:             strings.TrimSpace(r.FormValue("prefix")),
+		MaxAliases:         strings.TrimSpace(r.FormValue("max_aliases")),
+		Enabled:            parseFormCheckbox(r, "enabled"),
+		SendOnly:           parseFormCheckbox(r, "sendonly"),
+		Admin:              parseFormCheckbox(r, "admin"),
+		MustChangePassword: parseFormCheckbox(r, "must_change_password"),
 	}
 }
 

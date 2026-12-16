@@ -39,12 +39,13 @@ type Server struct {
 	backupKDF       backup.KDFParams
 	loginLimiter    *RateLimiter
 	twofaLimiter    *RateLimiter
-	loginTmpl       *template.Template
-	twofaSetupTmpl  *template.Template
-	twofaVerifyTmpl *template.Template
-	dashboardTmpl   *template.Template
-	adminTmpl       *template.Template
-	forbiddenTmpl   *template.Template
+	loginTmpl          *template.Template
+	twofaSetupTmpl     *template.Template
+	twofaVerifyTmpl    *template.Template
+	passwordChangeTmpl *template.Template
+	dashboardTmpl      *template.Template
+	adminTmpl          *template.Template
+	forbiddenTmpl      *template.Template
 	staticFS        fs.FS
 	styleHash       string
 	aboutInfo       aboutFile
@@ -72,16 +73,17 @@ type aboutView struct {
 }
 
 type adminAccountForm struct {
-	IsEdit     bool
-	ID         int64
-	Username   string
-	Domain     string
-	Quota      string
-	Prefix     string
-	MaxAliases string
-	Enabled    bool
-	SendOnly   bool
-	Admin      bool
+	IsEdit             bool
+	ID                 int64
+	Username           string
+	Domain             string
+	Quota              string
+	Prefix             string
+	MaxAliases         string
+	Enabled            bool
+	SendOnly           bool
+	Admin              bool
+	MustChangePassword bool
 }
 
 type adminDomainForm struct {
@@ -191,6 +193,10 @@ func NewServer(cfg *config.Config, store db.Store, logger *slog.Logger) (*Server
 	if err != nil {
 		return nil, fmt.Errorf("parse twofa_verify template: %w", err)
 	}
+	passwordChangeTmpl, err := template.ParseFS(templates.FS, "layout.html", "password_change.html")
+	if err != nil {
+		return nil, fmt.Errorf("parse password_change template: %w", err)
+	}
 	dashboardTmpl, err := template.ParseFS(templates.FS, "layout.html", "dashboard.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse dashboard template: %w", err)
@@ -230,12 +236,13 @@ func NewServer(cfg *config.Config, store db.Store, logger *slog.Logger) (*Server
 		backupKDF:       backup.DefaultKDFParams(),
 		loginLimiter:    NewRateLimiter(cfg.LoginRateLimitMax, cfg.LoginRateLimitWindow),
 		twofaLimiter:    NewRateLimiter(cfg.LoginRateLimitMax, cfg.LoginRateLimitWindow),
-		loginTmpl:       loginTmpl,
-		twofaSetupTmpl:  twofaSetupTmpl,
-		twofaVerifyTmpl: twofaVerifyTmpl,
-		dashboardTmpl:   dashboardTmpl,
-		adminTmpl:       adminTmpl,
-		forbiddenTmpl:   forbiddenTmpl,
+		loginTmpl:          loginTmpl,
+		twofaSetupTmpl:     twofaSetupTmpl,
+		twofaVerifyTmpl:    twofaVerifyTmpl,
+		passwordChangeTmpl: passwordChangeTmpl,
+		dashboardTmpl:      dashboardTmpl,
+		adminTmpl:          adminTmpl,
+		forbiddenTmpl:      forbiddenTmpl,
 		staticFS:        staticFS,
 		styleHash:       styleHash,
 		aboutInfo:       aboutInfo,
@@ -305,6 +312,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /2fa/setup", s.handleTwoFASetupSubmit)
 	mux.HandleFunc("GET /2fa/verify", s.handleTwoFAVerifyPage)
 	mux.HandleFunc("POST /2fa/verify", s.handleTwoFAVerifySubmit)
+	mux.HandleFunc("GET /password/change", s.handleInitialPasswordPage)
+	mux.HandleFunc("POST /password/change", s.handleInitialPasswordSubmit)
 	mux.HandleFunc("POST /logout", s.handleLogout)
 	mux.HandleFunc("POST /aliases", s.handleCreateAlias)
 	mux.HandleFunc("POST /aliases/{id}/status", s.handleUpdateAliasStatus)
@@ -379,14 +388,18 @@ func (s *Server) handleSwitchLang(w http.ResponseWriter, r *http.Request) {
 	})
 	next := "/"
 	switch r.FormValue("next") {
-	case "/login", "/2fa/setup", "/2fa/verify", "/admin/accounts", "/admin/domains", "/admin/aliases", "/admin/tlspolicies", "/admin/backup":
+	case "/login", "/2fa/setup", "/2fa/verify", "/password/change", "/admin/accounts", "/admin/domains", "/admin/aliases", "/admin/tlspolicies", "/admin/backup":
 		next = r.FormValue("next")
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := s.authenticate(w, r); ok {
+	if _, acc, ok := s.authenticate(w, r); ok {
+		if acc.MustChangePassword {
+			http.Redirect(w, r, "/password/change", http.StatusSeeOther)
+			return
+		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -564,6 +577,10 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
+	if acc.MustChangePassword {
+		http.Redirect(w, r, "/password/change", http.StatusSeeOther)
+		return
+	}
 	t := i18n.Get(i18n.Detect(r))
 	data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
 	if flash := s.sessions.ConsumeFlash(w, r); flash != nil {
@@ -602,6 +619,10 @@ func (s *Server) handleCreateAlias(w http.ResponseWriter, r *http.Request) {
 	sess, acc, ok := s.authenticate(w, r)
 	if !ok {
 		s.redirectSessionExpired(w, r, t)
+		return
+	}
+	if acc.MustChangePassword {
+		http.Redirect(w, r, "/password/change", http.StatusSeeOther)
 		return
 	}
 
@@ -687,6 +708,10 @@ func (s *Server) handleUpdateAliasStatus(w http.ResponseWriter, r *http.Request)
 		s.redirectSessionExpired(w, r, t)
 		return
 	}
+	if acc.MustChangePassword {
+		http.Redirect(w, r, "/password/change", http.StatusSeeOther)
+		return
+	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
@@ -763,6 +788,10 @@ func (s *Server) handleDeleteAlias(w http.ResponseWriter, r *http.Request) {
 		s.redirectSessionExpired(w, r, t)
 		return
 	}
+	if acc.MustChangePassword {
+		http.Redirect(w, r, "/password/change", http.StatusSeeOther)
+		return
+	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
@@ -813,11 +842,162 @@ func (s *Server) handleDeleteAlias(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+func (s *Server) handleInitialPasswordPage(w http.ResponseWriter, r *http.Request) {
+	sess, acc, ok := s.authenticate(w, r)
+	if !ok {
+		if pending, _, pendingOK := s.authenticatePending2FA(w, r, ""); pendingOK {
+			if pending.Mode == auth.Pending2FAModeSetup {
+				http.Redirect(w, r, "/2fa/setup", http.StatusSeeOther)
+			} else {
+				http.Redirect(w, r, "/2fa/verify", http.StatusSeeOther)
+			}
+			return
+		}
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if !acc.MustChangePassword {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+
+	t := i18n.Get(i18n.Detect(r))
+	data := s.newInitialPasswordData(t, sess, acc)
+	if flash := s.sessions.ConsumeFlash(w, r); flash != nil {
+		if flash.Kind == "error" {
+			data.GlobalError = flash.Message
+		} else {
+			data.GlobalNotice = flash.Message
+		}
+	}
+	s.render(w, s.passwordChangeTmpl, http.StatusOK, data)
+}
+
+func (s *Server) handleInitialPasswordSubmit(w http.ResponseWriter, r *http.Request) {
+	t := i18n.Get(i18n.Detect(r))
+	sess, acc, ok := s.authenticate(w, r)
+	if !ok {
+		s.redirectSessionExpired(w, r, t)
+		return
+	}
+	if !acc.MustChangePassword {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	if err := r.ParseForm(); err != nil {
+		data := s.newInitialPasswordData(t, sess, acc)
+		data.GlobalError = t.ErrPasswordEmpty
+		s.render(w, s.passwordChangeTmpl, http.StatusBadRequest, data)
+		return
+	}
+
+	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
+		data := s.newInitialPasswordData(t, sess, acc)
+		data.GlobalError = t.ErrInvalidCSRF
+		s.render(w, s.passwordChangeTmpl, http.StatusForbidden, data)
+		return
+	}
+
+	currentPw := r.FormValue("current_password")
+	newPw := r.FormValue("new_password")
+	confirmPw := r.FormValue("confirm_password")
+	if pwErr := s.validatePasswordChange(t, currentPw, newPw, confirmPw); pwErr != "" {
+		data := s.newInitialPasswordData(t, sess, acc)
+		data.GlobalError = pwErr
+		s.render(w, s.passwordChangeTmpl, http.StatusBadRequest, data)
+		return
+	}
+
+	valid, verifyErr := auth.VerifyPassword(currentPw, acc.Password)
+	if verifyErr != nil || !valid {
+		s.logger.Info("initial_password_change_bad_current", "email", acc.Email())
+		data := s.newInitialPasswordData(t, sess, acc)
+		data.GlobalError = t.ErrCurrentPasswordBad
+		s.render(w, s.passwordChangeTmpl, http.StatusBadRequest, data)
+		return
+	}
+
+	newHash, err := s.hasher.Hash(newPw)
+	if err != nil {
+		s.logger.Error("initial_password_hash_failed", "email", acc.Email(), "error", err)
+		data := s.newInitialPasswordData(t, sess, acc)
+		data.GlobalError = t.ErrInternal
+		s.render(w, s.passwordChangeTmpl, http.StatusInternalServerError, data)
+		return
+	}
+
+	if err := s.store.UpdatePassword(r.Context(), acc.ID, acc.Username, acc.Domain, newHash); err != nil {
+		s.logger.Error("initial_password_update_failed", "email", acc.Email(), "error", err)
+		data := s.newInitialPasswordData(t, sess, acc)
+		data.GlobalError = t.ErrInternal
+		s.render(w, s.passwordChangeTmpl, http.StatusInternalServerError, data)
+		return
+	}
+
+	// Re-issue session cookie bound to the new password hash fingerprint so this
+	// browser proceeds immediately while invalidating any older sessions.
+	if _, err := s.sessions.Issue(w, acc.ID, acc.Username, acc.Domain, newHash, acc.TOTPSecret); err != nil {
+		s.logger.Error("reissue_session_after_initial_password_failed", "email", acc.Email(), "error", err)
+		s.sessions.Clear(w)
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+
+	s.logger.Info("initial_password_changed", "email", acc.Email(), "scheme", s.cfg.PasswordScheme)
+	s.sessions.SetFlash(w, auth.Flash{
+		Section: "global",
+		Kind:    "success",
+		Message: t.SuccessInitialPasswordChanged,
+	})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) newInitialPasswordData(t i18n.Messages, sess *auth.Session, acc *db.Account) pageData {
+	return pageData{
+		PageTitle:         t.InitialPasswordTitle,
+		CurrentPath:       "/password/change",
+		T:                 t,
+		CSRFToken:         sess.CSRFToken,
+		Account:           acc,
+		PasswordMinLength: s.cfg.PasswordMinLength,
+		PasswordHintText:  fmt.Sprintf(t.PasswordHint, s.cfg.PasswordMinLength),
+	}
+}
+
+func (s *Server) validatePasswordChange(t i18n.Messages, currentPw, newPw, confirmPw string) string {
+	if currentPw == "" || newPw == "" || confirmPw == "" {
+		return t.ErrPasswordEmpty
+	}
+	if newPw != confirmPw {
+		return t.ErrPasswordMismatch
+	}
+	if utf8.RuneCountInString(newPw) < s.cfg.PasswordMinLength {
+		return fmt.Sprintf(t.ErrPasswordTooShort, s.cfg.PasswordMinLength)
+	}
+	maxBytes := 1024
+	if s.cfg.PasswordScheme == auth.SchemeBLFCrypt {
+		maxBytes = 72
+	}
+	if len(newPw) > maxBytes {
+		return t.ErrPasswordTooLong
+	}
+	if newPw == currentPw {
+		return t.ErrPasswordSame
+	}
+	return ""
+}
+
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	t := i18n.Get(i18n.Detect(r))
 	sess, acc, ok := s.authenticate(w, r)
 	if !ok {
 		s.redirectSessionExpired(w, r, t)
+		return
+	}
+	if acc.MustChangePassword {
+		http.Redirect(w, r, "/password/change", http.StatusSeeOther)
 		return
 	}
 
@@ -840,41 +1020,9 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	newPw := r.FormValue("new_password")
 	confirmPw := r.FormValue("confirm_password")
 
-	if currentPw == "" || newPw == "" || confirmPw == "" {
+	if pwErr := s.validatePasswordChange(t, currentPw, newPw, confirmPw); pwErr != "" {
 		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
-		data.PasswordError = t.ErrPasswordEmpty
-		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
-		return
-	}
-
-	if newPw != confirmPw {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
-		data.PasswordError = t.ErrPasswordMismatch
-		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
-		return
-	}
-
-	if utf8.RuneCountInString(newPw) < s.cfg.PasswordMinLength {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
-		data.PasswordError = fmt.Sprintf(t.ErrPasswordTooShort, s.cfg.PasswordMinLength)
-		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
-		return
-	}
-
-	maxBytes := 1024
-	if s.cfg.PasswordScheme == auth.SchemeBLFCrypt {
-		maxBytes = 72
-	}
-	if len(newPw) > maxBytes {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
-		data.PasswordError = t.ErrPasswordTooLong
-		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
-		return
-	}
-
-	if newPw == currentPw {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
-		data.PasswordError = t.ErrPasswordSame
+		data.PasswordError = pwErr
 		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
 		return
 	}

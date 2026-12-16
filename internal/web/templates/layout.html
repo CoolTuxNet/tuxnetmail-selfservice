@@ -23,7 +23,7 @@
       </a>
 
       <div class="topbar-actions">
-        {{if and .Account .Account.Admin}}
+        {{if and .Account .Account.Admin (not .Account.MustChangePassword)}}
         <nav class="nav-links" aria-label="Navigation">
           <a href="/" class="nav-link{{if eq .CurrentPath "/"}} nav-link-active{{end}}">{{.T.NavDashboard}}</a>
           <a href="/admin/accounts" class="nav-link{{if .IsAdminPage}} nav-link-active{{end}}">{{.T.NavAdmin}}</a>

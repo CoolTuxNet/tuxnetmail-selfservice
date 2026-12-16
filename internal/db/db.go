@@ -78,19 +78,20 @@ type Domain struct {
 
 // Account mirrors a row in vmail.account.
 type Account struct {
-	ID          int64  `json:"id"`
-	Username    string `json:"username"`
-	Domain      string `json:"domain"`
-	Password    string `json:"password"`
-	Quota       int    `json:"quota"`
-	Enabled     bool   `json:"enabled"`
-	SendOnly    bool   `json:"sendonly"`
-	Prefix      string `json:"prefix"`
-	MaxAliases   int    `json:"max_aliases"`
-	Admin        bool   `json:"admin"`
-	TOTPSecret   string `json:"totp_secret"`
-	TOTPLastStep int64  `json:"totp_last_step,omitempty"`
-	TOTPEnabled  bool   `json:"-"`
+	ID                 int64  `json:"id"`
+	Username           string `json:"username"`
+	Domain             string `json:"domain"`
+	Password           string `json:"password"`
+	Quota              int    `json:"quota"`
+	Enabled            bool   `json:"enabled"`
+	SendOnly           bool   `json:"sendonly"`
+	Prefix             string `json:"prefix"`
+	MaxAliases         int    `json:"max_aliases"`
+	Admin              bool   `json:"admin"`
+	MustChangePassword bool   `json:"must_change_password,omitempty"`
+	TOTPSecret         string `json:"totp_secret"`
+	TOTPLastStep       int64  `json:"totp_last_step,omitempty"`
+	TOTPEnabled        bool   `json:"-"`
 }
 
 // Email returns the canonical email address (username@domain).
@@ -417,8 +418,8 @@ func seedDomainSQL(domainTable string) string {
 
 func seedInitialAdminSQL(accountTable string) string {
 	return fmt.Sprintf(`
-		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, totp_secret, totp_last_step)
-		VALUES ($1, $2, $3, 0, true, false, '', $4, true, '', 0)
+		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, must_change_password, totp_secret, totp_last_step)
+		VALUES ($1, $2, $3, 0, true, false, '', $4, true, true, '', 0)
 		ON CONFLICT (username, domain) DO NOTHING
 	`, accountTable)
 }
@@ -520,18 +521,19 @@ func domainTableDDL(domainTable string) string {
 func accountTableDDL(accountTable, domainTable string, defaultMaxAliases int) string {
 	return fmt.Sprintf(`
 		CREATE TABLE IF NOT EXISTS %s (
-			id             SERIAL PRIMARY KEY,
-			username       VARCHAR(64)  NOT NULL,
-			domain         VARCHAR(255) NOT NULL REFERENCES %s (domain),
-			password       VARCHAR(255) NOT NULL,
-			quota          INTEGER      NOT NULL DEFAULT 0,
-			enabled        BOOLEAN      NOT NULL DEFAULT FALSE,
-			sendonly       BOOLEAN      NOT NULL DEFAULT FALSE,
-			prefix         VARCHAR(32)  NOT NULL DEFAULT '',
-			max_aliases    INTEGER      NOT NULL DEFAULT %d CHECK (max_aliases >= 0),
-			admin          BOOLEAN      NOT NULL DEFAULT FALSE,
-			totp_secret    VARCHAR(255) NOT NULL DEFAULT '',
-			totp_last_step BIGINT       NOT NULL DEFAULT 0,
+			id                   SERIAL PRIMARY KEY,
+			username             VARCHAR(64)  NOT NULL,
+			domain               VARCHAR(255) NOT NULL REFERENCES %s (domain),
+			password             VARCHAR(255) NOT NULL,
+			quota                INTEGER      NOT NULL DEFAULT 0,
+			enabled              BOOLEAN      NOT NULL DEFAULT FALSE,
+			sendonly             BOOLEAN      NOT NULL DEFAULT FALSE,
+			prefix               VARCHAR(32)  NOT NULL DEFAULT '',
+			max_aliases          INTEGER      NOT NULL DEFAULT %d CHECK (max_aliases >= 0),
+			admin                BOOLEAN      NOT NULL DEFAULT FALSE,
+			must_change_password BOOLEAN      NOT NULL DEFAULT FALSE,
+			totp_secret          VARCHAR(255) NOT NULL DEFAULT '',
+			totp_last_step       BIGINT       NOT NULL DEFAULT 0,
 			UNIQUE (username, domain)
 		)
 	`, accountTable, domainTable, defaultMaxAliases)
@@ -565,7 +567,7 @@ func tlsPoliciesTableDDL(tlsPoliciesTable string) string {
 // GetAccountByEmail looks up a mail account case-insensitively by username and domain.
 func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain string) (*Account, error) {
 	query := fmt.Sprintf(`
-		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, ''), COALESCE(totp_last_step, 0), max_aliases
+		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(must_change_password, false), COALESCE(totp_secret, ''), COALESCE(totp_last_step, 0), max_aliases
 		FROM %s
 		WHERE LOWER(username) = LOWER($1) AND LOWER(domain) = LOWER($2)
 		LIMIT 1
@@ -583,6 +585,7 @@ func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain str
 		&acc.SendOnly,
 		&acc.Prefix,
 		&acc.Admin,
+		&acc.MustChangePassword,
 		&acc.TOTPSecret,
 		&acc.TOTPLastStep,
 		&maxAliases,
@@ -605,7 +608,7 @@ func (r *Repository) GetAccountByEmail(ctx context.Context, username, domain str
 // GetAccountByID looks up a mail account by its primary key and identity tuple.
 func (r *Repository) GetAccountByID(ctx context.Context, id int64, username, domain string) (*Account, error) {
 	query := fmt.Sprintf(`
-		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, ''), COALESCE(totp_last_step, 0), max_aliases
+		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(must_change_password, false), COALESCE(totp_secret, ''), COALESCE(totp_last_step, 0), max_aliases
 		FROM %s
 		WHERE id = $1 AND username = $2 AND domain = $3
 		LIMIT 1
@@ -623,6 +626,7 @@ func (r *Repository) GetAccountByID(ctx context.Context, id int64, username, dom
 		&acc.SendOnly,
 		&acc.Prefix,
 		&acc.Admin,
+		&acc.MustChangePassword,
 		&acc.TOTPSecret,
 		&acc.TOTPLastStep,
 		&maxAliases,
@@ -642,11 +646,13 @@ func (r *Repository) GetAccountByID(ctx context.Context, id int64, username, dom
 	return &acc, nil
 }
 
-// UpdatePassword replaces the stored Dovecot password hash for an active account.
+// UpdatePassword replaces the stored Dovecot password hash for an active account
+// and clears the mandatory initial password change flag.
 func (r *Repository) UpdatePassword(ctx context.Context, id int64, username, domain, newHash string) error {
 	query := fmt.Sprintf(`
 		UPDATE %s
-		SET password = $1
+		SET password = $1,
+		    must_change_password = false
 		WHERE id = $2 AND username = $3 AND domain = $4 AND enabled = true
 	`, r.accountTable)
 
@@ -1007,7 +1013,7 @@ func (r *Repository) DeleteAlias(ctx context.Context, id int64, destUsername, de
 // Password hashes and raw TOTP secrets are intentionally omitted.
 func (r *Repository) ListAccounts(ctx context.Context) ([]Account, error) {
 	query := fmt.Sprintf(`
-		SELECT id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
+		SELECT id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(must_change_password, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 		FROM %s
 		ORDER BY LOWER(username) ASC, LOWER(domain) ASC, id ASC
 	`, r.accountTable)
@@ -1031,6 +1037,7 @@ func (r *Repository) ListAccounts(ctx context.Context) ([]Account, error) {
 			&acc.SendOnly,
 			&acc.Prefix,
 			&acc.Admin,
+			&acc.MustChangePassword,
 			&acc.TOTPEnabled,
 			&maxAliases,
 		); err != nil {
@@ -1052,7 +1059,7 @@ func (r *Repository) GetAccountRecordByID(ctx context.Context, id int64) (*Accou
 		return nil, ErrAccountNotFound
 	}
 	query := fmt.Sprintf(`
-		SELECT id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
+		SELECT id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(must_change_password, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 		FROM %s
 		WHERE id = $1
 		LIMIT 1
@@ -1069,6 +1076,7 @@ func (r *Repository) GetAccountRecordByID(ctx context.Context, id int64) (*Accou
 		&acc.SendOnly,
 		&acc.Prefix,
 		&acc.Admin,
+		&acc.MustChangePassword,
 		&acc.TOTPEnabled,
 		&maxAliases,
 	)
@@ -1111,9 +1119,9 @@ func (r *Repository) CreateAccount(ctx context.Context, acc Account) (*Account, 
 	}
 
 	insertQuery := fmt.Sprintf(`
-		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
+		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, must_change_password)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(must_change_password, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 	`, r.accountTable)
 
 	var created Account
@@ -1128,6 +1136,7 @@ func (r *Repository) CreateAccount(ctx context.Context, acc Account) (*Account, 
 		acc.Prefix,
 		acc.MaxAliases,
 		acc.Admin,
+		acc.MustChangePassword,
 	).Scan(
 		&created.ID,
 		&created.Username,
@@ -1137,6 +1146,7 @@ func (r *Repository) CreateAccount(ctx context.Context, acc Account) (*Account, 
 		&created.SendOnly,
 		&created.Prefix,
 		&created.Admin,
+		&created.MustChangePassword,
 		&created.TOTPEnabled,
 		&maxAliases,
 	)
@@ -1197,9 +1207,9 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 	if updatePassword {
 		query := fmt.Sprintf(`
 			UPDATE %s
-			SET username = $1, domain = $2, password = $3, quota = $4, enabled = $5, sendonly = $6, prefix = $7, max_aliases = $8, admin = $9
-			WHERE id = $10
-			RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
+			SET username = $1, domain = $2, password = $3, quota = $4, enabled = $5, sendonly = $6, prefix = $7, max_aliases = $8, admin = $9, must_change_password = $10
+			WHERE id = $11
+			RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(must_change_password, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 		`, r.accountTable)
 		err = tx.QueryRow(ctx, query,
 			acc.Username,
@@ -1211,6 +1221,7 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 			acc.Prefix,
 			acc.MaxAliases,
 			acc.Admin,
+			acc.MustChangePassword,
 			acc.ID,
 		).Scan(
 			&updated.ID,
@@ -1221,15 +1232,16 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 			&updated.SendOnly,
 			&updated.Prefix,
 			&updated.Admin,
+			&updated.MustChangePassword,
 			&updated.TOTPEnabled,
 			&maxAliases,
 		)
 	} else {
 		query := fmt.Sprintf(`
 			UPDATE %s
-			SET username = $1, domain = $2, quota = $3, enabled = $4, sendonly = $5, prefix = $6, max_aliases = $7, admin = $8
-			WHERE id = $9
-			RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
+			SET username = $1, domain = $2, quota = $3, enabled = $4, sendonly = $5, prefix = $6, max_aliases = $7, admin = $8, must_change_password = $9
+			WHERE id = $10
+			RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(must_change_password, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 		`, r.accountTable)
 		err = tx.QueryRow(ctx, query,
 			acc.Username,
@@ -1240,6 +1252,7 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 			acc.Prefix,
 			acc.MaxAliases,
 			acc.Admin,
+			acc.MustChangePassword,
 			acc.ID,
 		).Scan(
 			&updated.ID,
@@ -1250,6 +1263,7 @@ func (r *Repository) UpdateAccount(ctx context.Context, acc Account, updatePassw
 			&updated.SendOnly,
 			&updated.Prefix,
 			&updated.Admin,
+			&updated.MustChangePassword,
 			&updated.TOTPEnabled,
 			&maxAliases,
 		)
@@ -1285,7 +1299,7 @@ func (r *Repository) DeleteAccount(ctx context.Context, id int64) (*Account, err
 	query := fmt.Sprintf(`
 		DELETE FROM %s
 		WHERE id = $1
-		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), max_aliases
+		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(must_change_password, false), max_aliases
 	`, r.accountTable)
 
 	var deleted Account
@@ -1299,6 +1313,7 @@ func (r *Repository) DeleteAccount(ctx context.Context, id int64) (*Account, err
 		&deleted.SendOnly,
 		&deleted.Prefix,
 		&deleted.Admin,
+		&deleted.MustChangePassword,
 		&maxAliases,
 	)
 	if err != nil {
@@ -1326,7 +1341,7 @@ func (r *Repository) ResetAccountTOTP(ctx context.Context, id int64) (*Account, 
 		SET totp_secret = '',
 		    totp_last_step = 0
 		WHERE id = $1
-		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
+		RETURNING id, username, domain, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(must_change_password, false), (BTRIM(COALESCE(totp_secret, '')) <> ''), max_aliases
 	`, r.accountTable)
 
 	var updated Account
@@ -1340,6 +1355,7 @@ func (r *Repository) ResetAccountTOTP(ctx context.Context, id int64) (*Account, 
 		&updated.SendOnly,
 		&updated.Prefix,
 		&updated.Admin,
+		&updated.MustChangePassword,
 		&updated.TOTPEnabled,
 		&maxAliases,
 	)

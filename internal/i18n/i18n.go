@@ -113,6 +113,13 @@ type Messages struct {
 	ErrCurrentPasswordBad  string
 	SuccessPasswordChanged string
 
+	// Mandatory initial password change
+	InitialPasswordTitle          string
+	InitialPasswordSubtitle       string
+	InitialPasswordCurrentLabel   string
+	InitialPasswordSubmit         string
+	SuccessInitialPasswordChanged string
+
 	// Two-Factor Authentication (2FA)
 	TwoFASetupTitle      string
 	TwoFASetupSubtitle   string
@@ -134,8 +141,9 @@ type Messages struct {
 	ErrTwoFASessionLost  string
 	ErrTwoFARateLimited  string
 	ErrTwoFAAlreadySet   string
-	SuccessTwoFAEnabled  string
-	NoticeTwoFASelfReset string
+	SuccessTwoFAEnabled               string
+	SuccessTwoFAEnabledChangePassword string
+	NoticeTwoFASelfReset              string
 
 	// Admin - Shared
 	AdminTitle           string
@@ -175,6 +183,7 @@ type Messages struct {
 	AdminAccountEnabledLabel         string
 	AdminAccountSendOnlyLabel        string
 	AdminAccountAdminLabel           string
+	AdminAccountMustChangePwLabel    string
 	AdminAccountCreateButton         string
 	AdminAccountColEmail             string
 	AdminAccountColQuota             string
@@ -188,6 +197,7 @@ type Messages struct {
 	AdminAccountBadgeSelf            string
 	AdminAccountBadge2FAOn           string
 	AdminAccountBadge2FAOff          string
+	AdminAccountBadgeMustChangePw    string
 	AdminActionReset2FA              string
 	AdminAccountsEmpty               string
 	AdminAccountNoDomains            string
@@ -406,6 +416,12 @@ var catalogs = map[string]Messages{
 		ErrCurrentPasswordBad:  "Das eingegebene aktuelle Passwort ist nicht korrekt.",
 		SuccessPasswordChanged: "Dein Passwort wurde erfolgreich geändert.",
 
+		InitialPasswordTitle:          "Initiales Passwort ändern",
+		InitialPasswordSubtitle:       "Aus Sicherheitsgründen musst du dein initiales Passwort nach der ersten Anmeldung sofort ändern, bevor du das Portal nutzen kannst.",
+		InitialPasswordCurrentLabel:   "Aktuelles (initiales) Passwort",
+		InitialPasswordSubmit:         "Passwort ändern und fortfahren",
+		SuccessInitialPasswordChanged: "Dein initiales Passwort wurde erfolgreich geändert. Willkommen im TuxNet-Mail Portal.",
+
 		TwoFASetupTitle:      "Zwei-Faktor-Authentifizierung einrichten",
 		TwoFASetupSubtitle:   "Für dein Konto ist noch keine Zwei-Faktor-Authentifizierung (2FA) eingerichtet. Bitte richte sie jetzt ein, um fortzufahren.",
 		TwoFAAccountLabel:    "Konto",
@@ -426,8 +442,9 @@ var catalogs = map[string]Messages{
 		ErrTwoFASessionLost:  "Deine 2FA-Anmeldung ist abgelaufen. Bitte melde dich erneut mit E-Mail und Passwort an.",
 		ErrTwoFARateLimited:  "Zu viele fehlgeschlagene 2FA-Versuche. Bitte warte einen Moment und versuche es erneut.",
 		ErrTwoFAAlreadySet:   "Für dieses Konto wurde bereits eine Zwei-Faktor-Authentifizierung eingerichtet. Bitte melde dich erneut an.",
-		SuccessTwoFAEnabled:  "Die Zwei-Faktor-Authentifizierung wurde erfolgreich eingerichtet und aktiviert.",
-		NoticeTwoFASelfReset: "Deine Zwei-Faktor-Authentifizierung wurde zurückgesetzt. Bitte melde dich erneut an, um sie neu einzurichten.",
+		SuccessTwoFAEnabled:               "Die Zwei-Faktor-Authentifizierung wurde erfolgreich eingerichtet und aktiviert.",
+		SuccessTwoFAEnabledChangePassword: "Die Zwei-Faktor-Authentifizierung wurde erfolgreich eingerichtet. Bitte ändere nun dein initiales Passwort.",
+		NoticeTwoFASelfReset:              "Deine Zwei-Faktor-Authentifizierung wurde zurückgesetzt. Bitte melde dich erneut an, um sie neu einzurichten.",
 
 		AdminTitle:           "Administration",
 		AdminSubtitle:        "Verwalte Konten, Domains und Aliase in der Mailserver-Datenbank.",
@@ -452,7 +469,7 @@ var catalogs = map[string]Messages{
 		AdminAccountDomainLabel:          "Domain",
 		AdminAccountPasswordLabel:        "Passwort",
 		AdminAccountPasswordEditLabel:    "Neues Passwort (optional)",
-		AdminAccountPasswordCreateHint:   "Mindestens %d Zeichen.",
+		AdminAccountPasswordCreateHint:   "Mindestens %d Zeichen. Der Benutzer muss dieses Initialpasswort nach der ersten Anmeldung ändern.",
 		AdminAccountPasswordEditHint:     "Leer lassen, um das bestehende Passwort beizubehalten. Mindestens %d Zeichen bei Änderung.",
 		AdminAccountConfirmPasswordLabel: "Passwort bestätigen",
 		AdminAccountQuotaLabel:           "Quota (MB)",
@@ -465,6 +482,7 @@ var catalogs = map[string]Messages{
 		AdminAccountEnabledLabel:         "Konto aktiv (enabled)",
 		AdminAccountSendOnlyLabel:        "Nur Versand (sendonly)",
 		AdminAccountAdminLabel:           "Administrator (admin)",
+		AdminAccountMustChangePwLabel:    "Passwortwechsel bei nächster Anmeldung erzwingen",
 		AdminAccountCreateButton:         "Konto anlegen",
 		AdminAccountColEmail:             "E-Mail-Adresse",
 		AdminAccountColQuota:             "Quota",
@@ -478,6 +496,7 @@ var catalogs = map[string]Messages{
 		AdminAccountBadgeSelf:            "Du",
 		AdminAccountBadge2FAOn:           "2FA aktiv",
 		AdminAccountBadge2FAOff:          "2FA ausstehend",
+		AdminAccountBadgeMustChangePw:    "Passwortwechsel erforderlich",
 		AdminActionReset2FA:              "2FA zurücksetzen",
 		AdminAccountsEmpty:               "Es sind noch keine Konten vorhanden.",
 		AdminAccountNoDomains:            "Lege zuerst eine Domain an, bevor du Konten erstellen kannst.",
@@ -690,6 +709,12 @@ var catalogs = map[string]Messages{
 		ErrCurrentPasswordBad:  "The current password you entered is incorrect.",
 		SuccessPasswordChanged: "Your password has been updated successfully.",
 
+		InitialPasswordTitle:          "Change initial password",
+		InitialPasswordSubtitle:       "For your security, you must change your initial password immediately after your first sign-in before accessing the portal.",
+		InitialPasswordCurrentLabel:   "Current (initial) password",
+		InitialPasswordSubmit:         "Change password and continue",
+		SuccessInitialPasswordChanged: "Your initial password has been changed successfully. Welcome to TuxNet-Mail.",
+
 		TwoFASetupTitle:      "Set up two-factor authentication",
 		TwoFASetupSubtitle:   "Two-factor authentication (2FA) is not configured for your account yet. Please set it up now to continue.",
 		TwoFAAccountLabel:    "Account",
@@ -710,8 +735,9 @@ var catalogs = map[string]Messages{
 		ErrTwoFASessionLost:  "Your 2FA verification session has expired. Please sign in again.",
 		ErrTwoFARateLimited:  "Too many failed 2FA attempts. Please wait a moment and try again.",
 		ErrTwoFAAlreadySet:   "Two-factor authentication is already configured for this account. Please sign in again.",
-		SuccessTwoFAEnabled:  "Two-factor authentication has been set up and enabled.",
-		NoticeTwoFASelfReset: "Your two-factor authentication has been reset. Please sign in again to set it up.",
+		SuccessTwoFAEnabled:               "Two-factor authentication has been set up and enabled.",
+		SuccessTwoFAEnabledChangePassword: "Two-factor authentication has been enabled. Please change your initial password now.",
+		NoticeTwoFASelfReset:              "Your two-factor authentication has been reset. Please sign in again to set it up.",
 
 		AdminTitle:           "Administration",
 		AdminSubtitle:        "Manage accounts, domains, and aliases in the mailserver database.",
@@ -736,7 +762,7 @@ var catalogs = map[string]Messages{
 		AdminAccountDomainLabel:          "Domain",
 		AdminAccountPasswordLabel:        "Password",
 		AdminAccountPasswordEditLabel:    "New password (optional)",
-		AdminAccountPasswordCreateHint:   "At least %d characters.",
+		AdminAccountPasswordCreateHint:   "At least %d characters. The user will be required to change this initial password upon first sign-in.",
 		AdminAccountPasswordEditHint:     "Leave blank to keep the current password. At least %d characters when changing.",
 		AdminAccountConfirmPasswordLabel: "Confirm password",
 		AdminAccountQuotaLabel:           "Quota (MB)",
@@ -749,6 +775,7 @@ var catalogs = map[string]Messages{
 		AdminAccountEnabledLabel:         "Account enabled",
 		AdminAccountSendOnlyLabel:        "Send-only",
 		AdminAccountAdminLabel:           "Administrator",
+		AdminAccountMustChangePwLabel:    "Require password change on next sign-in",
 		AdminAccountCreateButton:         "Create account",
 		AdminAccountColEmail:             "Email address",
 		AdminAccountColQuota:             "Quota",
@@ -762,6 +789,7 @@ var catalogs = map[string]Messages{
 		AdminAccountBadgeSelf:            "You",
 		AdminAccountBadge2FAOn:           "2FA active",
 		AdminAccountBadge2FAOff:          "2FA pending",
+		AdminAccountBadgeMustChangePw:    "Password change required",
 		AdminActionReset2FA:              "Reset 2FA",
 		AdminAccountsEmpty:               "No accounts exist yet.",
 		AdminAccountNoDomains:            "Create a domain first before adding accounts.",

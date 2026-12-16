@@ -243,9 +243,9 @@ func (r *Repository) ExportBackup(ctx context.Context) (*BackupSnapshot, error) 
 	}
 	domRows.Close()
 
-	// 2. Export accounts (including password hashes, TOTP secrets, and replay steps).
+	// 2. Export accounts (including password hashes, TOTP secrets, replay steps, and initial password flag).
 	accQuery := fmt.Sprintf(`
-		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(totp_secret, ''), COALESCE(totp_last_step, 0), max_aliases
+		SELECT id, username, domain, password, COALESCE(quota, 0), COALESCE(enabled, false), COALESCE(sendonly, false), COALESCE(prefix, ''), COALESCE(admin, false), COALESCE(must_change_password, false), COALESCE(totp_secret, ''), COALESCE(totp_last_step, 0), max_aliases
 		FROM %s
 		ORDER BY id ASC
 	`, r.accountTable)
@@ -266,6 +266,7 @@ func (r *Repository) ExportBackup(ctx context.Context) (*BackupSnapshot, error) 
 			&acc.SendOnly,
 			&acc.Prefix,
 			&acc.Admin,
+			&acc.MustChangePassword,
 			&acc.TOTPSecret,
 			&acc.TOTPLastStep,
 			&maxAliases,
@@ -430,25 +431,25 @@ func (r *Repository) RestoreBackup(ctx context.Context, snap *BackupSnapshot) er
 
 	// 2. Restore accounts.
 	insAccWithID := fmt.Sprintf(`
-		INSERT INTO %s (id, username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, totp_secret, totp_last_step)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO %s (id, username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, must_change_password, totp_secret, totp_last_step)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 	`, r.accountTable)
 	insAccAuto := fmt.Sprintf(`
-		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, totp_secret, totp_last_step)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		INSERT INTO %s (username, domain, password, quota, enabled, sendonly, prefix, max_aliases, admin, must_change_password, totp_secret, totp_last_step)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 	`, r.accountTable)
 	for _, acc := range snap.Accounts {
 		if acc.ID > 0 {
 			if _, err := tx.Exec(ctx, insAccWithID,
 				acc.ID, acc.Username, acc.Domain, acc.Password, acc.Quota,
-				acc.Enabled, acc.SendOnly, acc.Prefix, acc.MaxAliases, acc.Admin, strings.TrimSpace(acc.TOTPSecret), acc.TOTPLastStep,
+				acc.Enabled, acc.SendOnly, acc.Prefix, acc.MaxAliases, acc.Admin, acc.MustChangePassword, strings.TrimSpace(acc.TOTPSecret), acc.TOTPLastStep,
 			); err != nil {
 				return fmt.Errorf("restore account %s@%s: %w", acc.Username, acc.Domain, err)
 			}
 		} else {
 			if _, err := tx.Exec(ctx, insAccAuto,
 				acc.Username, acc.Domain, acc.Password, acc.Quota,
-				acc.Enabled, acc.SendOnly, acc.Prefix, acc.MaxAliases, acc.Admin, strings.TrimSpace(acc.TOTPSecret), acc.TOTPLastStep,
+				acc.Enabled, acc.SendOnly, acc.Prefix, acc.MaxAliases, acc.Admin, acc.MustChangePassword, strings.TrimSpace(acc.TOTPSecret), acc.TOTPLastStep,
 			); err != nil {
 				return fmt.Errorf("restore account %s@%s: %w", acc.Username, acc.Domain, err)
 			}

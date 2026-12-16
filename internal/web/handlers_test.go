@@ -116,6 +116,7 @@ func (m *mockStore) UpdatePassword(_ context.Context, id int64, username, domain
 		return db.ErrAccountNotFound
 	}
 	acc.Password = newHash
+	acc.MustChangePassword = false
 	return nil
 }
 

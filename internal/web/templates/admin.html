@@ -140,6 +140,12 @@
         <input type="checkbox" name="admin" value="true"{{if .AdminAccountForm.Admin}} checked{{end}}>
         <span>{{.T.AdminAccountAdminLabel}}</span>
       </label>
+      {{if and .AdminAccountForm.IsEdit (ne .AdminAccountForm.ID .Account.ID)}}
+      <label class="checkbox-label">
+        <input type="checkbox" name="must_change_password" value="true"{{if .AdminAccountForm.MustChangePassword}} checked{{end}}>
+        <span>{{.T.AdminAccountMustChangePwLabel}}</span>
+      </label>
+      {{end}}
     </div>
 
     <div class="form-actions">
@@ -209,6 +215,9 @@
               <span class="status-badge status-enabled">{{$.T.AdminAccountBadge2FAOn}}</span>
               {{else}}
               <span class="status-badge status-disabled">{{$.T.AdminAccountBadge2FAOff}}</span>
+              {{end}}
+              {{if .MustChangePassword}}
+              <span class="status-badge status-warn">{{$.T.AdminAccountBadgeMustChangePw}}</span>
               {{end}}
             </div>
           </td>
