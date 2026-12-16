@@ -6,6 +6,7 @@
   },
   "author": "Marko Oldenburg",
   "contact": "development@cooltux.net",
-  "repository": "https://git.cooltux.net/marko/tuxnetmail-selfservice, https://github.com/CoolTuxNet/tuxnetmail-selfservice",
+  "repository": "https://git.cooltux.net/marko/tuxnetmail-selfservice",
+  "GitHub": "https://github.com/CoolTuxNet/tuxnetmail-selfservice",
   "license": "GNU General Public License v3.0 (GPL-3.0-or-later)"
 }
