@@ -57,6 +57,7 @@ type aboutFile struct {
 	Author      string            `json:"author"`
 	Contact     string            `json:"contact"`
 	Repository  string            `json:"repository"`
+	GitHub		string            `json:"github"`
 	License     string            `json:"license"`
 }
 
