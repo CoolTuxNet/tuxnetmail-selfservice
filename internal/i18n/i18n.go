@@ -28,6 +28,7 @@ type Messages struct {
 	AboutAuthorLabel  string
 	AboutContactLabel string
 	AboutRepoLabel    string
+	AboutGitHubLabel  string
 	AboutLicenseLabel string
 	ModalClose        string
 	ModalCancel       string
@@ -324,6 +325,7 @@ var catalogs = map[string]Messages{
 		AboutAuthorLabel:             "Autor",
 		AboutContactLabel:            "Kontakt",
 		AboutRepoLabel:               "Projektseite",
+		AboutGitHubLabel:			  "GitHub",
 		AboutLicenseLabel:            "Lizenz",
 		ModalClose:                   "Schließen",
 		ModalCancel:                  "Abbrechen",
@@ -607,6 +609,7 @@ var catalogs = map[string]Messages{
 		AboutAuthorLabel:             "Author",
 		AboutContactLabel:            "Contact",
 		AboutRepoLabel:               "Repository",
+		AboutGitHubLabel:			  "GitHub",
 		AboutLicenseLabel:            "License",
 		ModalClose:                   "Close",
 		ModalCancel:                  "Cancel",

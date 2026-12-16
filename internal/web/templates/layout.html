@@ -25,7 +25,7 @@
       <div class="topbar-actions">
         {{if and .Account .Account.Admin}}
         <nav class="nav-links" aria-label="Navigation">
-          <a href="/" class="nav-link{{if eq .CurrentPath "/"}} nav-link-active{{end}}">{{.T.NavDashboard}}</a>
+          <a href="/" class="nav-link{{if eq .CurrentPath " /"}} nav-link-active{{end}}">{{.T.NavDashboard}}</a>
           <a href="/admin/accounts" class="nav-link{{if .IsAdminPage}} nav-link-active{{end}}">{{.T.NavAdmin}}</a>
         </nav>
         {{end}}
@@ -64,7 +64,8 @@
     {{end}}
   </footer>
 
-  <div id="about-dialog" popover class="modal-popover modal-popover-about" role="dialog" aria-modal="true" aria-labelledby="about-dialog-title">
+  <div id="about-dialog" popover class="modal-popover modal-popover-about" role="dialog" aria-modal="true"
+    aria-labelledby="about-dialog-title">
     <div class="modal-card">
       <div class="about-brand">
         <img class="about-logo" src="/static/TuxNet-Mail_logo.png" alt="{{.T.AppTitle}} Logo" width="48" height="48">
@@ -93,6 +94,10 @@
         <dt>{{.T.AboutRepoLabel}}</dt>
         <dd><a href="{{.About.Repository}}" target="_blank" rel="noopener noreferrer">{{.About.Repository}}</a></dd>
         {{end}}
+        {{if .About.GitHub}}
+        <dt>{{.T.AboutGitHubLabel}}</dt>
+        <dd><a href="{{.About.GitHub}}" target="_blank" rel="noopener noreferrer">{{.About.GitHub}}</a></dd>
+        {{end}}
         {{if .About.License}}
         <dt>{{.T.AboutLicenseLabel}}</dt>
         <dd>{{.About.License}}</dd>
@@ -100,7 +105,8 @@
       </dl>
 
       <div class="modal-actions">
-        <button type="button" class="btn btn-primary btn-sm" popovertarget="about-dialog" popovertargetaction="hide">{{.T.ModalClose}}</button>
+        <button type="button" class="btn btn-primary btn-sm" popovertarget="about-dialog"
+          popovertargetaction="hide">{{.T.ModalClose}}</button>
       </div>
     </div>
   </div>
