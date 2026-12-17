@@ -2,6 +2,8 @@
 
 Minimal, security-hardened Go web portal for managing mail accounts, passwords, prefixed aliases, two-factor authentication (2FA), domains, TLS policies, and encrypted database backups for PostgreSQL-backed mail servers (following the [Thomas Leister Debian Trixie mailserver architecture](https://thomas-leister.de/mailserver-debian-trixie/) adapted to PostgreSQL).
 
+> **Screenshots:** See the [Screenshots overview](Screenshots/README.md) for previews of the sign-in flow, 2FA setup, self-service dashboard, and admin portal.
+
 ## Features
 
 - **Email Login & Mandatory Two-Factor Authentication (TOTP 2FA)**:
