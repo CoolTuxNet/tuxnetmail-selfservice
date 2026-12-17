@@ -4,6 +4,10 @@ Minimal, security-hardened Go web portal for managing mail accounts, passwords, 
 
 > **Screenshots:** See the [Screenshots overview](Screenshots/README.md) for previews of the sign-in flow, 2FA setup, self-service dashboard, and admin portal.
 
+| Self-Service Dashboard | Admin Portal — Accounts |
+| :---: | :---: |
+| <a href="Screenshots/selfservice-screen-with-admin-portal.png"><img src="Screenshots/selfservice-screen-with-admin-portal.png" alt="Self-Service Dashboard" width="280"></a> | <a href="Screenshots/admin-portal-accounts.png"><img src="Screenshots/admin-portal-accounts.png" alt="Admin Portal — Accounts" width="280"></a> |
+
 ## Features
 
 - **Email Login & Mandatory Two-Factor Authentication (TOTP 2FA)**:
