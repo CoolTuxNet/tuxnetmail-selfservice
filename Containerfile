@@ -55,7 +55,7 @@ RUN export CGO_ENABLED=0 GOOS="${TARGETOS}" && \
 FROM builder AS test
 RUN CONTAINER_BUILD=1 CGO_ENABLED=0 go test -v ./...
 
-FROM scratch
+FROM scratch AS runtime
 
 ARG VERSION
 ARG PROGRAM
