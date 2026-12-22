@@ -1286,3 +1286,183 @@ func TestAdminBackupAndRestoreEndToEnd(t *testing.T) {
 		t.Fatalf("POST /lang from /admin/backup = %d -> %q, want 303 -> /admin/backup", recLang.Code, recLang.Header().Get("Location"))
 	}
 }
+
+func TestAdminAccountsAndAliasesSearch(t *testing.T) {
+	store, password := newAdminTestStore(t)
+	pwHash := store.accounts["alex.meier@example.net"].Password
+	store.accounts["bruno.klein@example.com"] = &db.Account{
+		ID:         9,
+		Username:   "bruno.klein",
+		Domain:     "example.com",
+		Password:   pwHash,
+		Quota:      1024,
+		Enabled:    true,
+		Prefix:     "bk-",
+		MaxAliases: 15,
+		TOTPSecret: testUserTOTPSecret,
+	}
+	store.aliases = append(store.aliases,
+		createdAlias{id: 3, sourceUser: "sales", sourceDom: "example.com", destUser: "bruno.klein", destDom: "example.com", enabled: true},
+		createdAlias{id: 4, sourceUser: "", sourceDom: "example.com", destUser: "archive", destDom: "external.example", enabled: false},
+	)
+
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+	adminCookie, csrf := loginTestUser(t, handler, "alex.meier@example.net", password, testAdminTOTPSecret)
+
+	getPage := func(path, lang string) string {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Accept-Language", lang)
+		req.AddCookie(adminCookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+
+	// --- Admin Accounts Search ---
+	// 1. Unfiltered accounts view renders search form and total count badge.
+	accAll := getPage("/admin/accounts", "en")
+	for _, want := range []string{`id="admin-account-search"`, `type="search"`, `name="q"`, `<span class="count-badge">3</span>`} {
+		if !strings.Contains(accAll, want) {
+			t.Fatalf("GET /admin/accounts missing %q", want)
+		}
+	}
+
+	// 2. Search accounts by email substring (case-insensitive).
+	accClara := getPage("/admin/accounts?q=CLARA", "en")
+	for _, want := range []string{
+		`value="CLARA"`,
+		`<span class="count-badge count-badge-active">1 / 3</span>`,
+		`href="/admin/accounts?edit=7&amp;q=CLARA"`,
+		`href="/admin/accounts#admin-accounts-list"`,
+	} {
+		if !strings.Contains(accClara, want) {
+			t.Fatalf("GET /admin/accounts?q=CLARA missing %q", want)
+		}
+	}
+	accTbl := tableBody(t, accClara)
+	if !strings.Contains(accTbl, `>clara.fischer@example.net<`) {
+		t.Fatal("expected clara.fischer@example.net in filtered accounts table")
+	}
+	for _, forbid := range []string{"alex.meier@example.net", "bruno.klein@example.com"} {
+		if strings.Contains(accTbl, forbid) {
+			t.Fatalf("did not expect %q in filtered accounts table", forbid)
+		}
+	}
+
+	// 3. Search accounts by prefix ("bk-") and by domain ("example.net").
+	accPrefix := tableBody(t, getPage("/admin/accounts?q=bk-", "en"))
+	if !strings.Contains(accPrefix, `>bruno.klein@example.com<`) || strings.Contains(accPrefix, "alex.meier@example.net") {
+		t.Fatal("expected prefix search bk- to match only bruno.klein@example.com")
+	}
+	accDom := tableBody(t, getPage("/admin/accounts?q=example.net", "en"))
+	assertSubstringsInOrder(t, accDom, []string{
+		`>alex.meier@example.net<`,
+		`>clara.fischer@example.net<`,
+	})
+	if strings.Contains(accDom, "bruno.klein@example.com") {
+		t.Fatal("did not expect example.com account in example.net search")
+	}
+
+	// 4. Empty accounts search renders localized message (EN & DE) and escapes HTML.
+	accEmptyEN := getPage("/admin/accounts?q="+url.QueryEscape("<b>none</b>"), "en")
+	if !strings.Contains(accEmptyEN, `No accounts matching &#34;&lt;b&gt;none&lt;/b&gt;&#34;.`) || strings.Contains(accEmptyEN, "<b>none</b>") {
+		t.Fatal("expected HTML-escaped EN empty accounts search state")
+	}
+	accEmptyDE := getPage("/admin/accounts?q=niemand", "de")
+	if !strings.Contains(accEmptyDE, `Keine Konten für „niemand“ gefunden.`) {
+		t.Fatal("expected DE empty accounts search state")
+	}
+
+	// 5. Edit/update & reset-2fa preserve active account search query in redirect.
+	accEdit := getPage("/admin/accounts?edit=9&q=bruno", "en")
+	if !strings.Contains(accEdit, `name="q" value="bruno"`) || !strings.Contains(accEdit, `href="/admin/accounts?q=bruno"`) {
+		t.Fatal("expected edit form and cancel link to preserve q=bruno")
+	}
+	formUpdAcc := url.Values{
+		"csrf_token":  {csrf},
+		"q":           {"bruno"},
+		"username":    {"bruno.klein"},
+		"domain":      {"example.com"},
+		"quota":       {"2048"},
+		"prefix":      {"bk-"},
+		"max_aliases": {"15"},
+		"enabled":     {"true"},
+	}
+	reqUpdAcc := httptest.NewRequest(http.MethodPost, "/admin/accounts/9/update", strings.NewReader(formUpdAcc.Encode()))
+	reqUpdAcc.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqUpdAcc.AddCookie(adminCookie)
+	recUpdAcc := httptest.NewRecorder()
+	handler.ServeHTTP(recUpdAcc, reqUpdAcc)
+	if recUpdAcc.Code != http.StatusSeeOther || recUpdAcc.Header().Get("Location") != "/admin/accounts?q=bruno" {
+		t.Fatalf("POST /admin/accounts/9/update with q=bruno -> %d %q, want 303 /admin/accounts?q=bruno", recUpdAcc.Code, recUpdAcc.Header().Get("Location"))
+	}
+
+	// --- Admin Aliases Search ---
+	// 6. Unfiltered aliases view renders search form and total count badge.
+	aliasAll := getPage("/admin/aliases", "en")
+	for _, want := range []string{`id="admin-alias-search"`, `type="search"`, `name="q"`, `<span class="count-badge">4</span>`} {
+		if !strings.Contains(aliasAll, want) {
+			t.Fatalf("GET /admin/aliases missing %q", want)
+		}
+	}
+
+	// 7. Search aliases by source address ("POSTMASTER") and by destination ("external.example").
+	aliasSrc := getPage("/admin/aliases?q=POSTMASTER", "en")
+	for _, want := range []string{
+		`value="POSTMASTER"`,
+		`<span class="count-badge count-badge-active">1 / 4</span>`,
+		`href="/admin/aliases?edit=1&amp;q=POSTMASTER"`,
+		`href="/admin/aliases#admin-aliases-list"`,
+	} {
+		if !strings.Contains(aliasSrc, want) {
+			t.Fatalf("GET /admin/aliases?q=POSTMASTER missing %q", want)
+		}
+	}
+	aliasSrcTbl := tableBody(t, aliasSrc)
+	if !strings.Contains(aliasSrcTbl, `>postmaster@example.net<`) || strings.Contains(aliasSrcTbl, "sales@example.com") {
+		t.Fatal("expected only postmaster@example.net in POSTMASTER alias search")
+	}
+
+	aliasDestTbl := tableBody(t, getPage("/admin/aliases?q=external.example", "en"))
+	if !strings.Contains(aliasDestTbl, `>@example.com<`) || !strings.Contains(aliasDestTbl, `>archive@external.example<`) || strings.Contains(aliasDestTbl, "postmaster@example.net") {
+		t.Fatal("expected destination search external.example to match only catch-all forwarding alias")
+	}
+
+	// 8. Search aliases across multiple matches preserves alphabetical ordering.
+	aliasDomTbl := tableBody(t, getPage("/admin/aliases?q=example.com", "en"))
+	assertSubstringsInOrder(t, aliasDomTbl, []string{
+		`>@example.com<`,
+		`>sales@example.com<`,
+	})
+	if strings.Contains(aliasDomTbl, "postmaster@example.net") || strings.Contains(aliasDomTbl, "cf-invoices@example.net") {
+		t.Fatal("did not expect example.net-only aliases in example.com search")
+	}
+
+	// 9. Empty aliases search renders localized message (EN & DE) and escapes HTML.
+	aliasEmptyEN := getPage("/admin/aliases?q="+url.QueryEscape("<x>"), "en")
+	if !strings.Contains(aliasEmptyEN, `No aliases matching &#34;&lt;x&gt;&#34;.`) || strings.Contains(aliasEmptyEN, "<x>") {
+		t.Fatal("expected HTML-escaped EN empty aliases search state")
+	}
+	aliasEmptyDE := getPage("/admin/aliases?q=unbekannt", "de")
+	if !strings.Contains(aliasEmptyDE, `Keine Aliase für „unbekannt“ gefunden.`) {
+		t.Fatal("expected DE empty aliases search state")
+	}
+
+	// 10. Deleting an alias preserves active search query in redirect.
+	formDelAlias := url.Values{
+		"csrf_token": {csrf},
+		"q":          {"sales"},
+	}
+	reqDelAlias := httptest.NewRequest(http.MethodPost, "/admin/aliases/3/delete", strings.NewReader(formDelAlias.Encode()))
+	reqDelAlias.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDelAlias.AddCookie(adminCookie)
+	recDelAlias := httptest.NewRecorder()
+	handler.ServeHTTP(recDelAlias, reqDelAlias)
+	if recDelAlias.Code != http.StatusSeeOther || recDelAlias.Header().Get("Location") != "/admin/aliases?q=sales" {
+		t.Fatalf("POST /admin/aliases/3/delete with q=sales -> %d %q, want 303 /admin/aliases?q=sales", recDelAlias.Code, recDelAlias.Header().Get("Location"))
+	}
+}

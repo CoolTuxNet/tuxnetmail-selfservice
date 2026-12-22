@@ -37,6 +37,9 @@
   {{else}}
   <form method="post" action="{{if .AdminAccountForm.IsEdit}}/admin/accounts/{{.AdminAccountForm.ID}}/update{{else}}/admin/accounts{{end}}" class="form-stack">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    {{if and .AdminAccountForm.IsEdit .AdminAccountSearchQuery}}
+    <input type="hidden" name="q" value="{{.AdminAccountSearchQuery}}">
+    {{end}}
 
     <div class="form-grid">
       <div class="field">
@@ -151,16 +154,39 @@
     <div class="form-actions">
       <button type="submit" class="btn btn-primary">{{if .AdminAccountForm.IsEdit}}{{.T.AdminActionSave}}{{else}}{{.T.AdminAccountCreateButton}}{{end}}</button>
       {{if .AdminAccountForm.IsEdit}}
+      {{if .AdminAccountSearchQuery}}
+      <a href="/admin/accounts?q={{.AdminAccountSearchQuery}}" class="btn btn-outline">{{.T.AdminActionCancel}}</a>
+      {{else}}
       <a href="/admin/accounts" class="btn btn-outline">{{.T.AdminActionCancel}}</a>
+      {{end}}
       {{end}}
     </div>
   </form>
   {{end}}
 </section>
 
-<section class="card card-section">
-  <div class="card-header">
-    <h2>{{.T.AdminAccountsTitle}} <span class="count-badge">{{len .AdminAccounts}}</span></h2>
+<section class="card card-section" id="admin-accounts-list">
+  <div class="card-header card-header-row">
+    <div class="card-header-main">
+      <h2>{{.T.AdminAccountsTitle}} <span class="count-badge{{if .AdminAccountSearchQuery}} count-badge-active{{end}}">{{if .AdminAccountSearchQuery}}{{len .AdminAccounts}} / {{.AdminAccountsTotal}}{{else}}{{.AdminAccountsTotal}}{{end}}</span></h2>
+    </div>
+    <form method="get" action="/admin/accounts#admin-accounts-list" class="search-bar" role="search">
+      <label for="admin-account-search" class="sr-only">{{.T.AdminAccountSearchLabel}}</label>
+      <input
+        id="admin-account-search"
+        name="q"
+        type="search"
+        value="{{.AdminAccountSearchQuery}}"
+        placeholder="{{.T.AdminAccountSearchPlaceholder}}"
+        maxlength="128"
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck="false">
+      <button type="submit" class="btn btn-outline btn-sm">{{.T.SearchButton}}</button>
+      {{if .AdminAccountSearchQuery}}
+      <a href="/admin/accounts#admin-accounts-list" class="btn btn-ghost btn-sm">{{.T.SearchReset}}</a>
+      {{end}}
+    </form>
   </div>
 
   {{if .AdminListError}}
@@ -223,10 +249,13 @@
           </td>
           <td class="col-actions">
             <div class="row-actions">
-              <a href="/admin/accounts?edit={{.ID}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
+              <a href="/admin/accounts?edit={{.ID}}{{if $.AdminAccountSearchQuery}}&amp;q={{$.AdminAccountSearchQuery}}{{end}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
               {{if .TOTPEnabled}}
               <form method="post" action="/admin/accounts/{{.ID}}/reset-2fa" class="inline-form">
                 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                {{if $.AdminAccountSearchQuery}}
+                <input type="hidden" name="q" value="{{$.AdminAccountSearchQuery}}">
+                {{end}}
                 <button type="submit" class="btn btn-outline btn-sm">{{$.T.AdminActionReset2FA}}</button>
               </form>
               {{end}}
@@ -242,6 +271,9 @@
                     <button type="button" class="btn btn-outline btn-sm" popovertarget="confirm-delete-account-{{.ID}}" popovertargetaction="hide">{{$.T.ModalCancel}}</button>
                     <form method="post" action="/admin/accounts/{{.ID}}/delete" class="inline-form">
                       <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      {{if $.AdminAccountSearchQuery}}
+                      <input type="hidden" name="q" value="{{$.AdminAccountSearchQuery}}">
+                      {{end}}
                       <button type="submit" class="btn btn-danger btn-sm">{{$.T.ConfirmDeleteButton}}</button>
                     </form>
                   </div>
@@ -255,6 +287,8 @@
       </tbody>
     </table>
   </div>
+  {{else if .AdminAccountSearchQuery}}
+  <p class="empty-state">{{.AdminAccountSearchEmptyText}}</p>
   {{else}}
   <p class="empty-state">{{.T.AdminAccountsEmpty}}</p>
   {{end}}
@@ -366,6 +400,9 @@
   {{else}}
   <form method="post" action="{{if .AdminAliasForm.IsEdit}}/admin/aliases/{{.AdminAliasForm.ID}}/update{{else}}/admin/aliases{{end}}" class="form-stack">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    {{if and .AdminAliasForm.IsEdit .AdminAliasSearchQuery}}
+    <input type="hidden" name="q" value="{{.AdminAliasSearchQuery}}">
+    {{end}}
 
     <div class="form-grid">
       <div class="field">
@@ -438,16 +475,39 @@
     <div class="form-actions">
       <button type="submit" class="btn btn-primary">{{if .AdminAliasForm.IsEdit}}{{.T.AdminActionSave}}{{else}}{{.T.AdminAliasCreateButton}}{{end}}</button>
       {{if .AdminAliasForm.IsEdit}}
+      {{if .AdminAliasSearchQuery}}
+      <a href="/admin/aliases?q={{.AdminAliasSearchQuery}}" class="btn btn-outline">{{.T.AdminActionCancel}}</a>
+      {{else}}
       <a href="/admin/aliases" class="btn btn-outline">{{.T.AdminActionCancel}}</a>
+      {{end}}
       {{end}}
     </div>
   </form>
   {{end}}
 </section>
 
-<section class="card card-section">
-  <div class="card-header">
-    <h2>{{.T.AdminAliasesTitle}} <span class="count-badge">{{len .AdminAliases}}</span></h2>
+<section class="card card-section" id="admin-aliases-list">
+  <div class="card-header card-header-row">
+    <div class="card-header-main">
+      <h2>{{.T.AdminAliasesTitle}} <span class="count-badge{{if .AdminAliasSearchQuery}} count-badge-active{{end}}">{{if .AdminAliasSearchQuery}}{{len .AdminAliases}} / {{.AdminAliasesTotal}}{{else}}{{.AdminAliasesTotal}}{{end}}</span></h2>
+    </div>
+    <form method="get" action="/admin/aliases#admin-aliases-list" class="search-bar" role="search">
+      <label for="admin-alias-search" class="sr-only">{{.T.AdminAliasSearchLabel}}</label>
+      <input
+        id="admin-alias-search"
+        name="q"
+        type="search"
+        value="{{.AdminAliasSearchQuery}}"
+        placeholder="{{.T.AdminAliasSearchPlaceholder}}"
+        maxlength="128"
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck="false">
+      <button type="submit" class="btn btn-outline btn-sm">{{.T.SearchButton}}</button>
+      {{if .AdminAliasSearchQuery}}
+      <a href="/admin/aliases#admin-aliases-list" class="btn btn-ghost btn-sm">{{.T.SearchReset}}</a>
+      {{end}}
+    </form>
   </div>
 
   {{if .AdminListError}}
@@ -484,7 +544,7 @@
           </td>
           <td class="col-actions">
             <div class="row-actions">
-              <a href="/admin/aliases?edit={{.ID}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
+              <a href="/admin/aliases?edit={{.ID}}{{if $.AdminAliasSearchQuery}}&amp;q={{$.AdminAliasSearchQuery}}{{end}}" class="btn btn-outline btn-sm">{{$.T.AdminActionEdit}}</a>
               <button type="button" class="btn btn-danger btn-sm" popovertarget="confirm-delete-admin-alias-{{.ID}}">{{$.T.AdminActionDelete}}</button>
               <div id="confirm-delete-admin-alias-{{.ID}}" popover class="modal-popover" role="dialog" aria-modal="true" aria-labelledby="confirm-delete-admin-alias-title-{{.ID}}">
                 <div class="modal-card">
@@ -496,6 +556,9 @@
                     <button type="button" class="btn btn-outline btn-sm" popovertarget="confirm-delete-admin-alias-{{.ID}}" popovertargetaction="hide">{{$.T.ModalCancel}}</button>
                     <form method="post" action="/admin/aliases/{{.ID}}/delete" class="inline-form">
                       <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      {{if $.AdminAliasSearchQuery}}
+                      <input type="hidden" name="q" value="{{$.AdminAliasSearchQuery}}">
+                      {{end}}
                       <button type="submit" class="btn btn-danger btn-sm">{{$.T.ConfirmDeleteButton}}</button>
                     </form>
                   </div>
@@ -508,6 +571,8 @@
       </tbody>
     </table>
   </div>
+  {{else if .AdminAliasSearchQuery}}
+  <p class="empty-state">{{.AdminAliasSearchEmptyText}}</p>
   {{else}}
   <p class="empty-state">{{.T.AdminAliasesEmpty}}</p>
   {{end}}

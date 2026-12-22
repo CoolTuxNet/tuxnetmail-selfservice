@@ -32,6 +32,8 @@ type Messages struct {
 	AboutLicenseLabel string
 	ModalClose        string
 	ModalCancel       string
+	SearchButton      string
+	SearchReset       string
 	ConfirmDeleteTitle           string
 	ConfirmDeleteButton          string
 	ConfirmDeleteAliasPrompt     string
@@ -79,10 +81,13 @@ type Messages struct {
 	SuccessAliasCreated   string
 
 	// Dashboard - Alias list section
-	AliasListTitle      string
-	AliasListSubtitle   string
-	AliasListNoPrefix   string
-	AliasListEmpty      string
+	AliasListTitle          string
+	AliasListSubtitle       string
+	AliasListNoPrefix       string
+	AliasListEmpty          string
+	AliasSearchLabel        string
+	AliasSearchPlaceholder  string
+	AliasSearchEmpty        string
 	AliasColAddress         string
 	AliasColStatus          string
 	AliasColActions         string
@@ -200,6 +205,9 @@ type Messages struct {
 	AdminAccountBadgeMustChangePw    string
 	AdminActionReset2FA              string
 	AdminAccountsEmpty               string
+	AdminAccountSearchLabel          string
+	AdminAccountSearchPlaceholder    string
+	AdminAccountSearchEmpty          string
 	AdminAccountNoDomains            string
 	ErrAdminAccountNotFound          string
 	ErrAdminAccountExists            string
@@ -251,6 +259,9 @@ type Messages struct {
 	AdminAliasColStatus               string
 	AdminAliasBadgeCatchAll           string
 	AdminAliasesEmpty                 string
+	AdminAliasSearchLabel             string
+	AdminAliasSearchPlaceholder       string
+	AdminAliasSearchEmpty             string
 	AdminAliasNoDomains               string
 	ErrAdminAliasSourceInvalid        string
 	ErrAdminAliasDestInvalid          string
@@ -339,6 +350,8 @@ var catalogs = map[string]Messages{
 		AboutLicenseLabel:            "Lizenz",
 		ModalClose:                   "Schließen",
 		ModalCancel:                  "Abbrechen",
+		SearchButton:                 "Suchen",
+		SearchReset:                  "Zurücksetzen",
 		ConfirmDeleteTitle:           "Löschen bestätigen",
 		ConfirmDeleteButton:          "Endgültig löschen",
 		ConfirmDeleteAliasPrompt:     "Möchtest du folgenden Alias wirklich löschen:",
@@ -383,10 +396,13 @@ var catalogs = map[string]Messages{
 		ErrAliasLimitReached:  "Das Maximum von %d Aliasen pro Benutzer wurde erreicht. Bitte lösche zuerst einen bestehenden Alias.",
 		SuccessAliasCreated:   "Der Alias %s wurde erfolgreich angelegt und aktiviert.",
 
-		AliasListTitle:      "Deine Aliase",
-		AliasListSubtitle:   "Angezeigt werden ausschließlich Aliase mit deinem Präfix „%s“ (maximal %d Aliase).",
-		AliasListNoPrefix:   "Für dieses Konto ist kein Alias-Präfix hinterlegt.",
-		AliasListEmpty:      "Du hast noch keine Aliase mit dem Präfix „%s“ angelegt.",
+		AliasListTitle:          "Deine Aliase",
+		AliasListSubtitle:       "Angezeigt werden ausschließlich Aliase mit deinem Präfix „%s“ (maximal %d Aliase).",
+		AliasListNoPrefix:       "Für dieses Konto ist kein Alias-Präfix hinterlegt.",
+		AliasListEmpty:          "Du hast noch keine Aliase mit dem Präfix „%s“ angelegt.",
+		AliasSearchLabel:        "Aliase durchsuchen",
+		AliasSearchPlaceholder:  "Alias suchen…",
+		AliasSearchEmpty:        "Keine Aliase für „%s“ gefunden.",
 		AliasColAddress:         "Alias-Adresse",
 		AliasColStatus:          "Status",
 		AliasColActions:         "Aktionen",
@@ -499,6 +515,9 @@ var catalogs = map[string]Messages{
 		AdminAccountBadgeMustChangePw:    "Passwortwechsel erforderlich",
 		AdminActionReset2FA:              "2FA zurücksetzen",
 		AdminAccountsEmpty:               "Es sind noch keine Konten vorhanden.",
+		AdminAccountSearchLabel:          "Konten durchsuchen",
+		AdminAccountSearchPlaceholder:    "E-Mail oder Präfix suchen…",
+		AdminAccountSearchEmpty:          "Keine Konten für „%s“ gefunden.",
 		AdminAccountNoDomains:            "Lege zuerst eine Domain an, bevor du Konten erstellen kannst.",
 		ErrAdminAccountNotFound:          "Das ausgewählte Konto wurde nicht gefunden.",
 		ErrAdminAccountExists:            "Ein Konto mit dieser E-Mail-Adresse existiert bereits.",
@@ -548,6 +567,9 @@ var catalogs = map[string]Messages{
 		AdminAliasColStatus:             "Status",
 		AdminAliasBadgeCatchAll:         "Catch-All",
 		AdminAliasesEmpty:               "Es sind noch keine Aliase vorhanden.",
+		AdminAliasSearchLabel:           "Aliase durchsuchen",
+		AdminAliasSearchPlaceholder:     "Quelle oder Ziel suchen…",
+		AdminAliasSearchEmpty:           "Keine Aliase für „%s“ gefunden.",
 		AdminAliasNoDomains:             "Lege zuerst eine Domain an, bevor du Aliase erstellen kannst.",
 		ErrAdminAliasSourceInvalid:      "Ungültiger Quell-Benutzername. Leer lassen für Catch-All oder a–z, 0–9, Punkt, Unterstrich, Bindestrich verwenden.",
 		ErrAdminAliasDestInvalid:        "Ungültige Zieladresse. Bitte gib einen gültigen Ziel-Benutzernamen und eine gültige Ziel-Domain an.",
@@ -632,6 +654,8 @@ var catalogs = map[string]Messages{
 		AboutLicenseLabel:            "License",
 		ModalClose:                   "Close",
 		ModalCancel:                  "Cancel",
+		SearchButton:                 "Search",
+		SearchReset:                  "Reset",
 		ConfirmDeleteTitle:           "Confirm deletion",
 		ConfirmDeleteButton:          "Delete permanently",
 		ConfirmDeleteAliasPrompt:     "Are you sure you want to delete this alias:",
@@ -676,10 +700,13 @@ var catalogs = map[string]Messages{
 		ErrAliasLimitReached:  "The maximum limit of %d aliases per user has been reached. Please delete an existing alias first.",
 		SuccessAliasCreated:   "Alias %s has been created and enabled.",
 
-		AliasListTitle:      "Your aliases",
-		AliasListSubtitle:   "Showing only aliases starting with your prefix \"%s\" (maximum %d aliases).",
-		AliasListNoPrefix:   "No alias prefix is configured for this account.",
-		AliasListEmpty:      "You have not created any aliases with prefix \"%s\" yet.",
+		AliasListTitle:          "Your aliases",
+		AliasListSubtitle:       "Showing only aliases starting with your prefix \"%s\" (maximum %d aliases).",
+		AliasListNoPrefix:       "No alias prefix is configured for this account.",
+		AliasListEmpty:          "You have not created any aliases with prefix \"%s\" yet.",
+		AliasSearchLabel:        "Search aliases",
+		AliasSearchPlaceholder:  "Search aliases…",
+		AliasSearchEmpty:        "No aliases matching \"%s\".",
 		AliasColAddress:         "Alias address",
 		AliasColStatus:          "Status",
 		AliasColActions:         "Actions",
@@ -792,6 +819,9 @@ var catalogs = map[string]Messages{
 		AdminAccountBadgeMustChangePw:    "Password change required",
 		AdminActionReset2FA:              "Reset 2FA",
 		AdminAccountsEmpty:               "No accounts exist yet.",
+		AdminAccountSearchLabel:          "Search accounts",
+		AdminAccountSearchPlaceholder:    "Search email or prefix…",
+		AdminAccountSearchEmpty:          "No accounts matching \"%s\".",
 		AdminAccountNoDomains:            "Create a domain first before adding accounts.",
 		ErrAdminAccountNotFound:          "The selected account was not found.",
 		ErrAdminAccountExists:            "An account with this email address already exists.",
@@ -841,6 +871,9 @@ var catalogs = map[string]Messages{
 		AdminAliasColStatus:             "Status",
 		AdminAliasBadgeCatchAll:         "Catch-All",
 		AdminAliasesEmpty:               "No aliases exist yet.",
+		AdminAliasSearchLabel:           "Search aliases",
+		AdminAliasSearchPlaceholder:     "Search source or destination…",
+		AdminAliasSearchEmpty:           "No aliases matching \"%s\".",
 		AdminAliasNoDomains:             "Create a domain first before adding aliases.",
 		ErrAdminAliasSourceInvalid:      "Invalid source username. Leave blank for catch-all or use a–z, 0–9, dot, underscore, or hyphen.",
 		ErrAdminAliasDestInvalid:        "Invalid destination address. Please enter a valid destination username and domain.",

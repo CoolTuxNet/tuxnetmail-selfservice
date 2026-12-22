@@ -125,12 +125,31 @@
   </section>
 </div>
 
-<section class="card card-section">
+<section class="card card-section" id="aliases-section">
   <div class="card-header card-header-row">
-    <div>
-      <h2>{{.T.AliasListTitle}}{{if .Account.Prefix}} <span class="count-badge">{{len .Aliases}} / {{.AliasLimit}}</span>{{end}}</h2>
+    <div class="card-header-main">
+      <h2>{{.T.AliasListTitle}}{{if .Account.Prefix}} <span class="count-badge">{{.AliasTotalCount}} / {{.AliasLimit}}</span>{{if .AliasSearchQuery}} <span class="count-badge count-badge-active">{{len .Aliases}} / {{.AliasTotalCount}}</span>{{end}}{{end}}</h2>
       <p class="subtitle">{{.AliasListSubtitleText}}</p>
     </div>
+    {{if .Account.Prefix}}
+    <form method="get" action="/#aliases-section" class="search-bar" role="search">
+      <label for="self-alias-search" class="sr-only">{{.T.AliasSearchLabel}}</label>
+      <input
+        id="self-alias-search"
+        name="q"
+        type="search"
+        value="{{.AliasSearchQuery}}"
+        placeholder="{{.T.AliasSearchPlaceholder}}"
+        maxlength="128"
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck="false">
+      <button type="submit" class="btn btn-outline btn-sm">{{.T.SearchButton}}</button>
+      {{if .AliasSearchQuery}}
+      <a href="/#aliases-section" class="btn btn-ghost btn-sm">{{.T.SearchReset}}</a>
+      {{end}}
+    </form>
+    {{end}}
   </div>
 
   {{if .AliasListNotice}}
@@ -167,6 +186,9 @@
             <div class="row-actions">
               <form method="post" action="/aliases/{{.ID}}/status" class="inline-form">
                 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                {{if $.AliasSearchQuery}}
+                <input type="hidden" name="q" value="{{$.AliasSearchQuery}}">
+                {{end}}
                 {{if .Enabled}}
                 <input type="hidden" name="enabled" value="false">
                 <button type="submit" class="btn btn-outline btn-sm">{{$.T.AliasActionDeactivate}}</button>
@@ -186,6 +208,9 @@
                     <button type="button" class="btn btn-outline btn-sm" popovertarget="confirm-delete-self-alias-{{.ID}}" popovertargetaction="hide">{{$.T.ModalCancel}}</button>
                     <form method="post" action="/aliases/{{.ID}}/delete" class="inline-form">
                       <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      {{if $.AliasSearchQuery}}
+                      <input type="hidden" name="q" value="{{$.AliasSearchQuery}}">
+                      {{end}}
                       <button type="submit" class="btn btn-danger btn-sm">{{$.T.ConfirmDeleteButton}}</button>
                     </form>
                   </div>
@@ -198,6 +223,8 @@
       </tbody>
     </table>
   </div>
+  {{else if .AliasSearchQuery}}
+  <p class="empty-state">{{.AliasSearchEmptyText}}</p>
   {{else}}
   <p class="empty-state">{{.AliasListEmptyText}}</p>
   {{end}}

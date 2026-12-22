@@ -113,7 +113,8 @@ func (s *Server) handleAdminAccountsPage(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	data := s.newAdminAccountsData(r.Context(), t, sess, acc, form)
+	searchQuery := normalizeSearchQuery(r.URL.Query().Get("q"))
+	data := s.newAdminAccountsData(r.Context(), t, sess, acc, form, searchQuery)
 	data.AdminListError = listErr
 	s.applyAdminFlash(w, r, &data)
 	s.render(w, s.adminTmpl, status, data)
@@ -127,7 +128,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, "")
 		data.AdminFormError = t.ErrAdminUsernameInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -135,7 +136,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 
 	form := readAdminAccountForm(r, false, 0)
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, "")
 		data.AdminFormError = t.ErrInvalidCSRF
 		s.render(w, s.adminTmpl, http.StatusForbidden, data)
 		return
@@ -143,7 +144,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 
 	username, err := db.ValidateUsername(form.Username)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, "")
 		data.AdminFormError = t.ErrAdminUsernameInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -151,7 +152,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 
 	domain, err := db.ValidateDomain(form.Domain)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, "")
 		data.AdminFormError = t.ErrAliasDomainInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -159,7 +160,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 
 	quota, err := parseQuotaInput(form.Quota)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, "")
 		data.AdminFormError = t.ErrAdminQuotaInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -167,7 +168,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 
 	prefix, err := db.ValidatePrefix(form.Prefix)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, "")
 		data.AdminFormError = t.ErrAdminPrefixInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -175,7 +176,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 
 	maxAliases, err := parseMaxAliasesInput(form.MaxAliases)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, "")
 		data.AdminFormError = t.ErrAdminMaxAliasesInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -184,7 +185,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 	pw := r.FormValue("password")
 	confirmPw := r.FormValue("confirm_password")
 	if pwErr := s.validateAdminPassword(t, pw, confirmPw, true); pwErr != "" {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, "")
 		data.AdminFormError = pwErr
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -193,7 +194,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 	hash, err := s.hasher.Hash(pw)
 	if err != nil {
 		s.logger.Error("admin_account_hash_failed", "admin", acc.Email(), "error", err)
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, "")
 		data.AdminFormError = t.ErrInternal
 		s.render(w, s.adminTmpl, http.StatusInternalServerError, data)
 		return
@@ -212,7 +213,7 @@ func (s *Server) handleAdminCreateAccount(w http.ResponseWriter, r *http.Request
 		MustChangePassword: true,
 	})
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, "")
 		switch {
 		case errors.Is(err, db.ErrDomainNotFound):
 			data.AdminFormError = t.ErrAliasDomainInvalid
@@ -251,12 +252,13 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, "")
 		data.AdminFormError = t.ErrAdminUsernameInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
 	}
 
+	searchQuery := normalizeSearchQuery(r.FormValue("q"))
 	accountID, idErr := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	form := readAdminAccountForm(r, true, accountID)
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
@@ -264,14 +266,14 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 			form.IsEdit = false
 			form.ID = 0
 		}
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, searchQuery)
 		data.AdminFormError = t.ErrInvalidCSRF
 		s.render(w, s.adminTmpl, http.StatusForbidden, data)
 		return
 	}
 
 	if idErr != nil || accountID <= 0 {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, searchQuery)
 		data.AdminListError = t.ErrAdminAccountNotFound
 		s.render(w, s.adminTmpl, http.StatusNotFound, data)
 		return
@@ -279,7 +281,7 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 
 	username, err := db.ValidateUsername(form.Username)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, searchQuery)
 		data.AdminFormError = t.ErrAdminUsernameInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -287,7 +289,7 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 
 	domain, err := db.ValidateDomain(form.Domain)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, searchQuery)
 		data.AdminFormError = t.ErrAliasDomainInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -295,7 +297,7 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 
 	quota, err := parseQuotaInput(form.Quota)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, searchQuery)
 		data.AdminFormError = t.ErrAdminQuotaInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -303,7 +305,7 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 
 	prefix, err := db.ValidatePrefix(form.Prefix)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, searchQuery)
 		data.AdminFormError = t.ErrAdminPrefixInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -311,14 +313,14 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 
 	maxAliases, err := parseMaxAliasesInput(form.MaxAliases)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, searchQuery)
 		data.AdminFormError = t.ErrAdminMaxAliasesInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
 	}
 
 	if accountID == acc.ID && (!form.Admin || !form.Enabled || (form.SendOnly && !s.cfg.AllowSendOnlyLogin)) {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, searchQuery)
 		data.AdminFormError = t.ErrAdminSelfLockout
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -330,7 +332,7 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 	var newHash string
 	if updatePassword {
 		if pwErr := s.validateAdminPassword(t, pw, confirmPw, false); pwErr != "" {
-			data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+			data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, searchQuery)
 			data.AdminFormError = pwErr
 			s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 			return
@@ -338,7 +340,7 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 		newHash, err = s.hasher.Hash(pw)
 		if err != nil {
 			s.logger.Error("admin_account_hash_failed", "admin", acc.Email(), "account_id", accountID, "error", err)
-			data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+			data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, searchQuery)
 			data.AdminFormError = t.ErrInternal
 			s.render(w, s.adminTmpl, http.StatusInternalServerError, data)
 			return
@@ -364,7 +366,7 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 		MustChangePassword: mustChangePassword,
 	}, updatePassword)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, &form, searchQuery)
 		switch {
 		case errors.Is(err, db.ErrAccountNotFound):
 			data.AdminFormError = t.ErrAdminAccountNotFound
@@ -414,7 +416,7 @@ func (s *Server) handleAdminUpdateAccount(w http.ResponseWriter, r *http.Request
 		Kind:    "success",
 		Message: fmt.Sprintf(t.SuccessAdminAccountUpdated, updated.Email()),
 	})
-	http.Redirect(w, r, "/admin/accounts", http.StatusSeeOther)
+	http.Redirect(w, r, redirectWithSearch("/admin/accounts", searchQuery), http.StatusSeeOther)
 }
 
 func (s *Server) handleAdminDeleteAccount(w http.ResponseWriter, r *http.Request) {
@@ -425,14 +427,15 @@ func (s *Server) handleAdminDeleteAccount(w http.ResponseWriter, r *http.Request
 
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, "")
 		data.AdminListError = t.ErrAdminAccountNotFound
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
 	}
 
+	searchQuery := normalizeSearchQuery(r.FormValue("q"))
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, searchQuery)
 		data.AdminListError = t.ErrInvalidCSRF
 		s.render(w, s.adminTmpl, http.StatusForbidden, data)
 		return
@@ -440,14 +443,14 @@ func (s *Server) handleAdminDeleteAccount(w http.ResponseWriter, r *http.Request
 
 	accountID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || accountID <= 0 {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, searchQuery)
 		data.AdminListError = t.ErrAdminAccountNotFound
 		s.render(w, s.adminTmpl, http.StatusNotFound, data)
 		return
 	}
 
 	if accountID == acc.ID {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, searchQuery)
 		data.AdminListError = t.ErrAdminSelfDelete
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -455,7 +458,7 @@ func (s *Server) handleAdminDeleteAccount(w http.ResponseWriter, r *http.Request
 
 	deleted, err := s.store.DeleteAccount(r.Context(), accountID)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, searchQuery)
 		switch {
 		case errors.Is(err, db.ErrAccountNotFound):
 			data.AdminListError = t.ErrAdminAccountNotFound
@@ -481,7 +484,7 @@ func (s *Server) handleAdminDeleteAccount(w http.ResponseWriter, r *http.Request
 		Kind:    "success",
 		Message: fmt.Sprintf(t.SuccessAdminAccountDeleted, deleted.Email()),
 	})
-	http.Redirect(w, r, "/admin/accounts", http.StatusSeeOther)
+	http.Redirect(w, r, redirectWithSearch("/admin/accounts", searchQuery), http.StatusSeeOther)
 }
 
 func (s *Server) handleAdminResetAccount2FA(w http.ResponseWriter, r *http.Request) {
@@ -492,14 +495,15 @@ func (s *Server) handleAdminResetAccount2FA(w http.ResponseWriter, r *http.Reque
 
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, "")
 		data.AdminListError = t.ErrAdminAccountNotFound
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
 	}
 
+	searchQuery := normalizeSearchQuery(r.FormValue("q"))
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, searchQuery)
 		data.AdminListError = t.ErrInvalidCSRF
 		s.render(w, s.adminTmpl, http.StatusForbidden, data)
 		return
@@ -507,7 +511,7 @@ func (s *Server) handleAdminResetAccount2FA(w http.ResponseWriter, r *http.Reque
 
 	accountID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || accountID <= 0 {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, searchQuery)
 		data.AdminListError = t.ErrAdminAccountNotFound
 		s.render(w, s.adminTmpl, http.StatusNotFound, data)
 		return
@@ -515,7 +519,7 @@ func (s *Server) handleAdminResetAccount2FA(w http.ResponseWriter, r *http.Reque
 
 	resetAcc, err := s.store.ResetAccountTOTP(r.Context(), accountID)
 	if err != nil {
-		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAccountsData(r.Context(), t, sess, acc, nil, searchQuery)
 		if errors.Is(err, db.ErrAccountNotFound) {
 			data.AdminListError = t.ErrAdminAccountNotFound
 			s.render(w, s.adminTmpl, http.StatusNotFound, data)
@@ -550,7 +554,7 @@ func (s *Server) handleAdminResetAccount2FA(w http.ResponseWriter, r *http.Reque
 		Kind:    "success",
 		Message: fmt.Sprintf(t.SuccessAdminAccount2FAReset, resetAcc.Email()),
 	})
-	http.Redirect(w, r, "/admin/accounts", http.StatusSeeOther)
+	http.Redirect(w, r, redirectWithSearch("/admin/accounts", searchQuery), http.StatusSeeOther)
 }
 
 // --- Admin Domains ---
@@ -827,7 +831,8 @@ func (s *Server) handleAdminAliasesPage(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	data := s.newAdminAliasesData(r.Context(), t, sess, acc, form)
+	searchQuery := normalizeSearchQuery(r.URL.Query().Get("q"))
+	data := s.newAdminAliasesData(r.Context(), t, sess, acc, form, searchQuery)
 	data.AdminListError = listErr
 	s.applyAdminFlash(w, r, &data)
 	s.render(w, s.adminTmpl, status, data)
@@ -841,7 +846,7 @@ func (s *Server) handleAdminCreateAlias(w http.ResponseWriter, r *http.Request) 
 
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil, "")
 		data.AdminFormError = t.ErrAdminAliasSourceInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -849,7 +854,7 @@ func (s *Server) handleAdminCreateAlias(w http.ResponseWriter, r *http.Request) 
 
 	form := readAdminAliasForm(r, false, 0)
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form, "")
 		data.AdminFormError = t.ErrInvalidCSRF
 		s.render(w, s.adminTmpl, http.StatusForbidden, data)
 		return
@@ -857,7 +862,7 @@ func (s *Server) handleAdminCreateAlias(w http.ResponseWriter, r *http.Request) 
 
 	aliasInput, errMsg := validateAdminAliasForm(t, form)
 	if errMsg != "" {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form, "")
 		data.AdminFormError = errMsg
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -865,7 +870,7 @@ func (s *Server) handleAdminCreateAlias(w http.ResponseWriter, r *http.Request) 
 
 	created, err := s.store.CreateAdminAlias(r.Context(), aliasInput)
 	if err != nil {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form, "")
 		switch {
 		case errors.Is(err, db.ErrDomainNotFound):
 			data.AdminFormError = t.ErrAliasDomainInvalid
@@ -904,12 +909,13 @@ func (s *Server) handleAdminUpdateAlias(w http.ResponseWriter, r *http.Request) 
 
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil, "")
 		data.AdminFormError = t.ErrAdminAliasSourceInvalid
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
 	}
 
+	searchQuery := normalizeSearchQuery(r.FormValue("q"))
 	aliasID, idErr := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	form := readAdminAliasForm(r, true, aliasID)
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
@@ -917,14 +923,14 @@ func (s *Server) handleAdminUpdateAlias(w http.ResponseWriter, r *http.Request) 
 			form.IsEdit = false
 			form.ID = 0
 		}
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form, searchQuery)
 		data.AdminFormError = t.ErrInvalidCSRF
 		s.render(w, s.adminTmpl, http.StatusForbidden, data)
 		return
 	}
 
 	if idErr != nil || aliasID <= 0 {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil, searchQuery)
 		data.AdminListError = t.ErrAdminAliasNotFound
 		s.render(w, s.adminTmpl, http.StatusNotFound, data)
 		return
@@ -932,7 +938,7 @@ func (s *Server) handleAdminUpdateAlias(w http.ResponseWriter, r *http.Request) 
 
 	aliasInput, errMsg := validateAdminAliasForm(t, form)
 	if errMsg != "" {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form, searchQuery)
 		data.AdminFormError = errMsg
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
@@ -941,7 +947,7 @@ func (s *Server) handleAdminUpdateAlias(w http.ResponseWriter, r *http.Request) 
 
 	updated, err := s.store.UpdateAdminAlias(r.Context(), aliasInput)
 	if err != nil {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, &form, searchQuery)
 		switch {
 		case errors.Is(err, db.ErrAliasNotFound):
 			data.AdminFormError = t.ErrAdminAliasNotFound
@@ -972,7 +978,7 @@ func (s *Server) handleAdminUpdateAlias(w http.ResponseWriter, r *http.Request) 
 		Kind:    "success",
 		Message: fmt.Sprintf(t.SuccessAdminAliasUpdated, updated.SourceEmail(), updated.DestinationEmail()),
 	})
-	http.Redirect(w, r, "/admin/aliases", http.StatusSeeOther)
+	http.Redirect(w, r, redirectWithSearch("/admin/aliases", searchQuery), http.StatusSeeOther)
 }
 
 func (s *Server) handleAdminDeleteAlias(w http.ResponseWriter, r *http.Request) {
@@ -983,14 +989,15 @@ func (s *Server) handleAdminDeleteAlias(w http.ResponseWriter, r *http.Request) 
 
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil, "")
 		data.AdminListError = t.ErrAdminAliasNotFound
 		s.render(w, s.adminTmpl, http.StatusBadRequest, data)
 		return
 	}
 
+	searchQuery := normalizeSearchQuery(r.FormValue("q"))
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil, searchQuery)
 		data.AdminListError = t.ErrInvalidCSRF
 		s.render(w, s.adminTmpl, http.StatusForbidden, data)
 		return
@@ -998,7 +1005,7 @@ func (s *Server) handleAdminDeleteAlias(w http.ResponseWriter, r *http.Request) 
 
 	aliasID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || aliasID <= 0 {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil, searchQuery)
 		data.AdminListError = t.ErrAdminAliasNotFound
 		s.render(w, s.adminTmpl, http.StatusNotFound, data)
 		return
@@ -1006,7 +1013,7 @@ func (s *Server) handleAdminDeleteAlias(w http.ResponseWriter, r *http.Request) 
 
 	deleted, err := s.store.DeleteAdminAlias(r.Context(), aliasID)
 	if err != nil {
-		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil)
+		data := s.newAdminAliasesData(r.Context(), t, sess, acc, nil, searchQuery)
 		if errors.Is(err, db.ErrAliasNotFound) {
 			data.AdminListError = t.ErrAdminAliasNotFound
 			s.render(w, s.adminTmpl, http.StatusNotFound, data)
@@ -1029,7 +1036,7 @@ func (s *Server) handleAdminDeleteAlias(w http.ResponseWriter, r *http.Request) 
 		Kind:    "success",
 		Message: fmt.Sprintf(t.SuccessAdminAliasDeleted, deleted.SourceEmail(), deleted.DestinationEmail()),
 	})
-	http.Redirect(w, r, "/admin/aliases", http.StatusSeeOther)
+	http.Redirect(w, r, redirectWithSearch("/admin/aliases", searchQuery), http.StatusSeeOther)
 }
 
 // --- Admin TLS Policies ---
@@ -1607,7 +1614,7 @@ func (s *Server) requireTLSPoliciesTable(w http.ResponseWriter, r *http.Request,
 	return true
 }
 
-func (s *Server) newAdminAccountsData(ctx context.Context, t i18n.Messages, sess *auth.Session, acc *db.Account, form *adminAccountForm) pageData {
+func (s *Server) newAdminAccountsData(ctx context.Context, t i18n.Messages, sess *auth.Session, acc *db.Account, form *adminAccountForm, search string) pageData {
 	var globalErr string
 	domains, err := s.store.ListDomains(ctx)
 	if err != nil {
@@ -1621,6 +1628,13 @@ func (s *Server) newAdminAccountsData(ctx context.Context, t i18n.Messages, sess
 		globalErr = t.ErrInternal
 	}
 	sortAccounts(accounts)
+	totalAccounts := len(accounts)
+	searchQuery := normalizeSearchQuery(search)
+	filteredAccounts := filterAdminAccounts(accounts, searchQuery)
+	searchEmpty := ""
+	if searchQuery != "" {
+		searchEmpty = fmt.Sprintf(t.AdminAccountSearchEmpty, searchQuery)
+	}
 
 	defaultMax := s.defaultMaxUserAliases()
 	f := adminAccountForm{
@@ -1642,21 +1656,24 @@ func (s *Server) newAdminAccountsData(ctx context.Context, t i18n.Messages, sess
 	}
 
 	return pageData{
-		PageTitle:                 t.AdminTitle + " — " + t.AdminTabAccounts,
-		CurrentPath:               "/admin/accounts",
-		IsAdminPage:               true,
-		T:                         t,
-		CSRFToken:                 sess.CSRFToken,
-		Account:                   acc,
-		GlobalError:               globalErr,
-		Domains:                   domains,
-		PasswordMinLength:         s.cfg.PasswordMinLength,
-		AdminTab:                  "accounts",
-		AdminTLSPoliciesAvailable: s.hasTLSPoliciesTable(ctx),
-		AdminPasswordHintText:     pwHint,
-		AdminMaxAliasesHintText:   fmt.Sprintf(t.AdminAccountMaxAliasesHint, defaultMax),
-		AdminAccounts:             accounts,
-		AdminAccountForm:          f,
+		PageTitle:                   t.AdminTitle + " — " + t.AdminTabAccounts,
+		CurrentPath:                 "/admin/accounts",
+		IsAdminPage:                 true,
+		T:                           t,
+		CSRFToken:                   sess.CSRFToken,
+		Account:                     acc,
+		GlobalError:                 globalErr,
+		Domains:                     domains,
+		PasswordMinLength:           s.cfg.PasswordMinLength,
+		AdminTab:                    "accounts",
+		AdminTLSPoliciesAvailable:   s.hasTLSPoliciesTable(ctx),
+		AdminPasswordHintText:       pwHint,
+		AdminMaxAliasesHintText:     fmt.Sprintf(t.AdminAccountMaxAliasesHint, defaultMax),
+		AdminAccounts:               filteredAccounts,
+		AdminAccountsTotal:          totalAccounts,
+		AdminAccountSearchQuery:     searchQuery,
+		AdminAccountSearchEmptyText: searchEmpty,
+		AdminAccountForm:            f,
 	}
 }
 
@@ -1689,7 +1706,7 @@ func (s *Server) newAdminDomainsData(ctx context.Context, t i18n.Messages, sess 
 	}
 }
 
-func (s *Server) newAdminAliasesData(ctx context.Context, t i18n.Messages, sess *auth.Session, acc *db.Account, form *adminAliasForm) pageData {
+func (s *Server) newAdminAliasesData(ctx context.Context, t i18n.Messages, sess *auth.Session, acc *db.Account, form *adminAliasForm, search string) pageData {
 	var globalErr string
 	domains, err := s.store.ListDomains(ctx)
 	if err != nil {
@@ -1703,6 +1720,13 @@ func (s *Server) newAdminAliasesData(ctx context.Context, t i18n.Messages, sess 
 		globalErr = t.ErrInternal
 	}
 	sortAliases(aliases)
+	totalAliases := len(aliases)
+	searchQuery := normalizeSearchQuery(search)
+	filteredAliases := filterAdminAliases(aliases, searchQuery)
+	searchEmpty := ""
+	if searchQuery != "" {
+		searchEmpty = fmt.Sprintf(t.AdminAliasSearchEmpty, searchQuery)
+	}
 
 	defaultDom := defaultDomainChoice(domains, acc.Domain)
 	f := adminAliasForm{
@@ -1728,7 +1752,10 @@ func (s *Server) newAdminAliasesData(ctx context.Context, t i18n.Messages, sess 
 		Domains:                   domains,
 		AdminTab:                  "aliases",
 		AdminTLSPoliciesAvailable: s.hasTLSPoliciesTable(ctx),
-		AdminAliases:              aliases,
+		AdminAliases:              filteredAliases,
+		AdminAliasesTotal:         totalAliases,
+		AdminAliasSearchQuery:     searchQuery,
+		AdminAliasSearchEmptyText: searchEmpty,
 		AdminAliasForm:            f,
 	}
 }

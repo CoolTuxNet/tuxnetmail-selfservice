@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,6 +147,9 @@ type pageData struct {
 
 	// Dashboard - Alias list state
 	Aliases               []db.Alias
+	AliasTotalCount       int
+	AliasSearchQuery      string
+	AliasSearchEmptyText  string
 	AliasListSubtitleText string
 	AliasListEmptyText    string
 	AliasListNotice       string
@@ -168,10 +172,16 @@ type pageData struct {
 	AdminMaxAliasesHintText       string
 	AdminBackupPassphraseMinLen   int
 	AdminBackupPassphraseHintText string
-	AdminAccounts         []db.Account
-	AdminDomains          []db.Domain
-	AdminAliases          []db.Alias
-	AdminTLSPolicies      []db.TLSPolicy
+	AdminAccounts               []db.Account
+	AdminAccountsTotal          int
+	AdminAccountSearchQuery     string
+	AdminAccountSearchEmptyText string
+	AdminDomains                []db.Domain
+	AdminAliases                []db.Alias
+	AdminAliasesTotal           int
+	AdminAliasSearchQuery       string
+	AdminAliasSearchEmptyText   string
+	AdminTLSPolicies            []db.TLSPolicy
 	AdminTLSPolicyOptions []string
 	AdminAccountForm      adminAccountForm
 	AdminDomainForm       adminDomainForm
@@ -582,7 +592,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := i18n.Get(i18n.Detect(r))
-	data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+	searchQuery := normalizeSearchQuery(r.URL.Query().Get("q"))
+	data := s.newDashboardData(r.Context(), t, sess, acc, "", "", searchQuery)
 	if flash := s.sessions.ConsumeFlash(w, r); flash != nil {
 		switch flash.Section {
 		case "alias":
@@ -628,7 +639,7 @@ func (s *Server) handleCreateAlias(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", "")
 		data.AliasError = t.ErrAliasInvalid
 		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
 		return
@@ -638,14 +649,14 @@ func (s *Server) handleCreateAlias(w http.ResponseWriter, r *http.Request) {
 	aliasSuffix := strings.TrimSpace(r.FormValue("alias"))
 
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
-		data := s.newDashboardData(r.Context(), t, sess, acc, selectedDomain, aliasSuffix)
+		data := s.newDashboardData(r.Context(), t, sess, acc, selectedDomain, aliasSuffix, "")
 		data.AliasError = t.ErrInvalidCSRF
 		s.render(w, s.dashboardTmpl, http.StatusForbidden, data)
 		return
 	}
 
 	if s.cfg.RequireAliasPrefix && strings.TrimSpace(acc.Prefix) == "" {
-		data := s.newDashboardData(r.Context(), t, sess, acc, selectedDomain, aliasSuffix)
+		data := s.newDashboardData(r.Context(), t, sess, acc, selectedDomain, aliasSuffix, "")
 		data.AliasError = t.ErrAliasPrefixMissing
 		s.render(w, s.dashboardTmpl, http.StatusForbidden, data)
 		return
@@ -653,7 +664,7 @@ func (s *Server) handleCreateAlias(w http.ResponseWriter, r *http.Request) {
 
 	fullSourceUsername, err := db.BuildAndValidateAlias(acc.Prefix, aliasSuffix)
 	if err != nil {
-		data := s.newDashboardData(r.Context(), t, sess, acc, selectedDomain, aliasSuffix)
+		data := s.newDashboardData(r.Context(), t, sess, acc, selectedDomain, aliasSuffix, "")
 		data.AliasError = t.ErrAliasInvalid
 		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
 		return
@@ -662,7 +673,7 @@ func (s *Server) handleCreateAlias(w http.ResponseWriter, r *http.Request) {
 	maxAliases := s.accountMaxAliases(acc)
 	err = s.store.CreateAlias(r.Context(), fullSourceUsername, selectedDomain, acc.Username, acc.Domain, acc.Prefix, maxAliases)
 	if err != nil {
-		data := s.newDashboardData(r.Context(), t, sess, acc, selectedDomain, aliasSuffix)
+		data := s.newDashboardData(r.Context(), t, sess, acc, selectedDomain, aliasSuffix, "")
 		switch {
 		case errors.Is(err, db.ErrDomainNotFound):
 			data.AliasError = t.ErrAliasDomainInvalid
@@ -715,14 +726,16 @@ func (s *Server) handleUpdateAliasStatus(w http.ResponseWriter, r *http.Request)
 
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", "")
 		data.AliasListError = t.ErrAliasActionInvalid
 		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
 		return
 	}
 
+	searchQuery := normalizeSearchQuery(r.FormValue("q"))
+
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", searchQuery)
 		data.AliasListError = t.ErrInvalidCSRF
 		s.render(w, s.dashboardTmpl, http.StatusForbidden, data)
 		return
@@ -730,7 +743,7 @@ func (s *Server) handleUpdateAliasStatus(w http.ResponseWriter, r *http.Request)
 
 	aliasID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || aliasID <= 0 {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", searchQuery)
 		data.AliasListError = t.ErrAliasNotFound
 		s.render(w, s.dashboardTmpl, http.StatusNotFound, data)
 		return
@@ -743,7 +756,7 @@ func (s *Server) handleUpdateAliasStatus(w http.ResponseWriter, r *http.Request)
 	case "false":
 		enabled = false
 	default:
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", searchQuery)
 		data.AliasListError = t.ErrAliasActionInvalid
 		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
 		return
@@ -751,7 +764,7 @@ func (s *Server) handleUpdateAliasStatus(w http.ResponseWriter, r *http.Request)
 
 	updated, err := s.store.SetAliasEnabled(r.Context(), aliasID, acc.Username, acc.Domain, acc.Prefix, enabled)
 	if err != nil {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", searchQuery)
 		if errors.Is(err, db.ErrAliasNotFound) {
 			data.AliasListError = t.ErrAliasNotFound
 			s.render(w, s.dashboardTmpl, http.StatusNotFound, data)
@@ -778,7 +791,7 @@ func (s *Server) handleUpdateAliasStatus(w http.ResponseWriter, r *http.Request)
 		Kind:    "success",
 		Message: msg,
 	})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, redirectWithSearch("/", searchQuery), http.StatusSeeOther)
 }
 
 func (s *Server) handleDeleteAlias(w http.ResponseWriter, r *http.Request) {
@@ -795,14 +808,16 @@ func (s *Server) handleDeleteAlias(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", "")
 		data.AliasListError = t.ErrAliasActionInvalid
 		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
 		return
 	}
 
+	searchQuery := normalizeSearchQuery(r.FormValue("q"))
+
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", searchQuery)
 		data.AliasListError = t.ErrInvalidCSRF
 		s.render(w, s.dashboardTmpl, http.StatusForbidden, data)
 		return
@@ -810,7 +825,7 @@ func (s *Server) handleDeleteAlias(w http.ResponseWriter, r *http.Request) {
 
 	aliasID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || aliasID <= 0 {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", searchQuery)
 		data.AliasListError = t.ErrAliasNotFound
 		s.render(w, s.dashboardTmpl, http.StatusNotFound, data)
 		return
@@ -818,7 +833,7 @@ func (s *Server) handleDeleteAlias(w http.ResponseWriter, r *http.Request) {
 
 	deleted, err := s.store.DeleteAlias(r.Context(), aliasID, acc.Username, acc.Domain, acc.Prefix)
 	if err != nil {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", searchQuery)
 		if errors.Is(err, db.ErrAliasNotFound) {
 			data.AliasListError = t.ErrAliasNotFound
 			s.render(w, s.dashboardTmpl, http.StatusNotFound, data)
@@ -839,7 +854,7 @@ func (s *Server) handleDeleteAlias(w http.ResponseWriter, r *http.Request) {
 		Kind:    "success",
 		Message: fmt.Sprintf(t.SuccessAliasDeleted, deleted.SourceEmail()),
 	})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, redirectWithSearch("/", searchQuery), http.StatusSeeOther)
 }
 
 func (s *Server) handleInitialPasswordPage(w http.ResponseWriter, r *http.Request) {
@@ -1003,14 +1018,14 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", "")
 		data.PasswordError = t.ErrPasswordEmpty
 		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
 		return
 	}
 
 	if !auth.VerifyCSRF(sess.CSRFToken, r.FormValue("csrf_token")) {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", "")
 		data.PasswordError = t.ErrInvalidCSRF
 		s.render(w, s.dashboardTmpl, http.StatusForbidden, data)
 		return
@@ -1021,7 +1036,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	confirmPw := r.FormValue("confirm_password")
 
 	if pwErr := s.validatePasswordChange(t, currentPw, newPw, confirmPw); pwErr != "" {
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", "")
 		data.PasswordError = pwErr
 		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
 		return
@@ -1030,7 +1045,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	valid, verifyErr := auth.VerifyPassword(currentPw, acc.Password)
 	if verifyErr != nil || !valid {
 		s.logger.Info("password_change_bad_current", "email", acc.Email())
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", "")
 		data.PasswordError = t.ErrCurrentPasswordBad
 		s.render(w, s.dashboardTmpl, http.StatusBadRequest, data)
 		return
@@ -1039,7 +1054,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	newHash, err := s.hasher.Hash(newPw)
 	if err != nil {
 		s.logger.Error("password_hash_failed", "email", acc.Email(), "error", err)
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", "")
 		data.PasswordError = t.ErrInternal
 		s.render(w, s.dashboardTmpl, http.StatusInternalServerError, data)
 		return
@@ -1047,7 +1062,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.store.UpdatePassword(r.Context(), acc.ID, acc.Username, acc.Domain, newHash); err != nil {
 		s.logger.Error("password_update_failed", "email", acc.Email(), "error", err)
-		data := s.newDashboardData(r.Context(), t, sess, acc, "", "")
+		data := s.newDashboardData(r.Context(), t, sess, acc, "", "", "")
 		data.PasswordError = t.ErrInternal
 		s.render(w, s.dashboardTmpl, http.StatusInternalServerError, data)
 		return
@@ -1113,7 +1128,7 @@ func (s *Server) authenticateWithErr(w http.ResponseWriter, r *http.Request) (*a
 	return sess, acc, nil
 }
 
-func (s *Server) newDashboardData(ctx context.Context, t i18n.Messages, sess *auth.Session, acc *db.Account, selectedDomain, aliasInput string) pageData {
+func (s *Server) newDashboardData(ctx context.Context, t i18n.Messages, sess *auth.Session, acc *db.Account, selectedDomain, aliasInput, aliasSearch string) pageData {
 	domains, err := s.store.ListDomains(ctx)
 	var globalErr string
 	if err != nil {
@@ -1128,6 +1143,9 @@ func (s *Server) newDashboardData(ctx context.Context, t i18n.Messages, sess *au
 		globalErr = t.ErrInternal
 	}
 	sortAliases(aliases)
+	totalAliases := len(aliases)
+	searchQuery := normalizeSearchQuery(aliasSearch)
+	filteredAliases := filterSelfAliases(aliases, searchQuery)
 
 	if selectedDomain == "" && len(domains) > 0 {
 		selectedDomain = domains[0]
@@ -1152,6 +1170,10 @@ func (s *Server) newDashboardData(ctx context.Context, t i18n.Messages, sess *au
 		aliasListSubtitle = fmt.Sprintf(t.AliasListSubtitle, trimmedPrefix, maxAliases)
 		aliasListEmpty = fmt.Sprintf(t.AliasListEmpty, trimmedPrefix)
 	}
+	aliasSearchEmpty := ""
+	if searchQuery != "" {
+		aliasSearchEmpty = fmt.Sprintf(t.AliasSearchEmpty, searchQuery)
+	}
 	aliasLimitNotice := fmt.Sprintf(t.AliasLimitNotice, maxAliases)
 	if maxAliases == 0 {
 		aliasLimitNotice = t.AliasLimitZeroNotice
@@ -1169,15 +1191,81 @@ func (s *Server) newDashboardData(ctx context.Context, t i18n.Messages, sess *au
 		AliasInput:            aliasInput,
 		AliasMaxLength:        maxAliasLen,
 		AliasLimit:            maxAliases,
-		AliasLimitReached:     maxAliases == 0 || (trimmedPrefix != "" && len(aliases) >= maxAliases),
+		AliasLimitReached:     maxAliases == 0 || (trimmedPrefix != "" && totalAliases >= maxAliases),
 		AliasLimitNoticeText:  aliasLimitNotice,
 		AliasPrefixBlocked:    s.cfg.RequireAliasPrefix && trimmedPrefix == "",
-		Aliases:               aliases,
+		Aliases:               filteredAliases,
+		AliasTotalCount:       totalAliases,
+		AliasSearchQuery:      searchQuery,
+		AliasSearchEmptyText:  aliasSearchEmpty,
 		AliasListSubtitleText: aliasListSubtitle,
 		AliasListEmptyText:    aliasListEmpty,
 		PasswordMinLength:     s.cfg.PasswordMinLength,
 		PasswordHintText:      fmt.Sprintf(t.PasswordHint, s.cfg.PasswordMinLength),
 	}
+}
+
+const maxSearchQueryLen = 128
+
+func normalizeSearchQuery(raw string) string {
+	q := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(q) > maxSearchQueryLen {
+		runes := []rune(q)
+		q = string(runes[:maxSearchQueryLen])
+	}
+	return q
+}
+
+func filterSelfAliases(aliases []db.Alias, query string) []db.Alias {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	if needle == "" {
+		return aliases
+	}
+	filtered := make([]db.Alias, 0, len(aliases))
+	for _, a := range aliases {
+		if strings.Contains(strings.ToLower(a.SourceEmail()), needle) {
+			filtered = append(filtered, a)
+		}
+	}
+	return filtered
+}
+
+func filterAdminAccounts(accounts []db.Account, query string) []db.Account {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	if needle == "" {
+		return accounts
+	}
+	filtered := make([]db.Account, 0, len(accounts))
+	for _, a := range accounts {
+		if strings.Contains(strings.ToLower(a.Email()), needle) ||
+			strings.Contains(strings.ToLower(a.Prefix), needle) {
+			filtered = append(filtered, a)
+		}
+	}
+	return filtered
+}
+
+func filterAdminAliases(aliases []db.Alias, query string) []db.Alias {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	if needle == "" {
+		return aliases
+	}
+	filtered := make([]db.Alias, 0, len(aliases))
+	for _, a := range aliases {
+		if strings.Contains(strings.ToLower(a.SourceEmail()), needle) ||
+			strings.Contains(strings.ToLower(a.DestinationEmail()), needle) {
+			filtered = append(filtered, a)
+		}
+	}
+	return filtered
+}
+
+func redirectWithSearch(basePath, query string) string {
+	q := normalizeSearchQuery(query)
+	if q == "" {
+		return basePath
+	}
+	return basePath + "?q=" + url.QueryEscape(q)
 }
 
 func (s *Server) defaultMaxUserAliases() int {

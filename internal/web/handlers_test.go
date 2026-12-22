@@ -1657,3 +1657,169 @@ func TestAboutPopupAndDeleteConfirmationPopups(t *testing.T) {
 		}
 	}
 }
+
+func TestSelfServiceAliasSearch(t *testing.T) {
+	hasher := auth.NewHasher(auth.SchemeSHA512Crypt, 1000)
+	pwHash, err := hasher.Hash("SearchPass!2026")
+	if err != nil {
+		t.Fatalf("Hash failed: %v", err)
+	}
+
+	const totpSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+	store := &mockStore{
+		accounts: map[string]*db.Account{
+			"clara.fischer@example.net": {
+				ID:         7,
+				Username:   "clara.fischer",
+				Domain:     "example.net",
+				Password:   pwHash,
+				Quota:      2048,
+				Enabled:    true,
+				Prefix:     "cf-",
+				MaxAliases: 3,
+				TOTPSecret: totpSecret,
+			},
+			"noprefix@example.net": {
+				ID:         8,
+				Username:   "noprefix",
+				Domain:     "example.net",
+				Password:   pwHash,
+				Quota:      2048,
+				Enabled:    true,
+				Prefix:     "",
+				MaxAliases: 20,
+				TOTPSecret: totpSecret,
+			},
+		},
+		domains: []string{"example.net", "example.org"},
+		aliases: []createdAlias{
+			{id: 1, sourceUser: "cf-shop", sourceDom: "example.net", destUser: "clara.fischer", destDom: "example.net", enabled: true},
+			{id: 2, sourceUser: "cf-archive", sourceDom: "example.org", destUser: "clara.fischer", destDom: "example.net", enabled: false},
+			{id: 3, sourceUser: "cf-shopping", sourceDom: "example.org", destUser: "clara.fischer", destDom: "example.net", enabled: true},
+			{id: 4, sourceUser: "am-shop", sourceDom: "example.net", destUser: "alex.meier", destDom: "example.net", enabled: true},
+		},
+	}
+
+	srv := newTestServer(t, store)
+	handler := srv.Handler()
+	userCookie, csrf := loginTestUser(t, handler, "clara.fischer@example.net", "SearchPass!2026", totpSecret)
+
+	// 1. Unfiltered dashboard shows search bar (without Reset link) and all 3 aliases.
+	reqAll := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqAll.Header.Set("Accept-Language", "en")
+	reqAll.AddCookie(userCookie)
+	recAll := httptest.NewRecorder()
+	handler.ServeHTTP(recAll, reqAll)
+	if recAll.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200", recAll.Code)
+	}
+	allBody := recAll.Body.String()
+	for _, want := range []string{`id="self-alias-search"`, `type="search"`, `name="q"`, `<span class="count-badge">3 / 3</span>`} {
+		if !strings.Contains(allBody, want) {
+			t.Fatalf("GET / missing search element %q", want)
+		}
+	}
+	if strings.Contains(allBody, `>Reset<`) {
+		t.Fatal("did not expect Reset button when no search query is active")
+	}
+
+	// 2. Case-insensitive search filters aliases, keeps alphabetical order, and shows filtered badge.
+	reqSearch := httptest.NewRequest(http.MethodGet, "/?q=SHOP", nil)
+	reqSearch.Header.Set("Accept-Language", "en")
+	reqSearch.AddCookie(userCookie)
+	recSearch := httptest.NewRecorder()
+	handler.ServeHTTP(recSearch, reqSearch)
+	if recSearch.Code != http.StatusOK {
+		t.Fatalf("GET /?q=SHOP status = %d, want 200", recSearch.Code)
+	}
+	searchBody := recSearch.Body.String()
+	for _, want := range []string{
+		`value="SHOP"`,
+		`<span class="count-badge">3 / 3</span>`,
+		`<span class="count-badge count-badge-active">2 / 3</span>`,
+		`href="/#aliases-section"`,
+		`name="q" value="SHOP"`,
+	} {
+		if !strings.Contains(searchBody, want) {
+			t.Fatalf("GET /?q=SHOP missing %q", want)
+		}
+	}
+	tbl := tableBody(t, searchBody)
+	assertSubstringsInOrder(t, tbl, []string{
+		`>cf-shop@example.net<`,
+		`>cf-shopping@example.org<`,
+	})
+	for _, forbid := range []string{"cf-archive@example.org", "am-shop@example.net"} {
+		if strings.Contains(tbl, forbid) {
+			t.Fatalf("filtered self-service table should not contain %q", forbid)
+		}
+	}
+
+	// 3. Domain search matches domain part and still enforces total alias limit (3/3 -> create form hidden).
+	reqEmpty := httptest.NewRequest(http.MethodGet, "/?q="+url.QueryEscape("<nomatch>"), nil)
+	reqEmpty.Header.Set("Accept-Language", "en")
+	reqEmpty.AddCookie(userCookie)
+	recEmpty := httptest.NewRecorder()
+	handler.ServeHTTP(recEmpty, reqEmpty)
+	if recEmpty.Code != http.StatusOK {
+		t.Fatalf("GET /?q=<nomatch> status = %d, want 200", recEmpty.Code)
+	}
+	emptyBody := recEmpty.Body.String()
+	if strings.Contains(emptyBody, `action="/aliases"`) {
+		t.Fatal("alias creation form must stay hidden at 3/3 even when search filters to 0 results")
+	}
+	if !strings.Contains(emptyBody, `No aliases matching &#34;&lt;nomatch&gt;&#34;.`) {
+		t.Fatalf("expected HTML-escaped empty search state in EN")
+	}
+	if strings.Contains(emptyBody, "<nomatch>") {
+		t.Fatal("search query must be HTML-escaped in response")
+	}
+
+	// 4. German empty search message renders properly.
+	reqEmptyDE := httptest.NewRequest(http.MethodGet, "/?q=nixda", nil)
+	reqEmptyDE.Header.Set("Accept-Language", "de")
+	reqEmptyDE.AddCookie(userCookie)
+	recEmptyDE := httptest.NewRecorder()
+	handler.ServeHTTP(recEmptyDE, reqEmptyDE)
+	if !strings.Contains(recEmptyDE.Body.String(), `Keine Aliase für „nixda“ gefunden.`) {
+		t.Fatal("expected German empty search state message")
+	}
+
+	// 5. Status toggle and delete preserve active search query in redirect Location.
+	formToggle := url.Values{
+		"csrf_token": {csrf},
+		"enabled":    {"false"},
+		"q":          {"SHOP"},
+	}
+	reqToggle := httptest.NewRequest(http.MethodPost, "/aliases/1/status", strings.NewReader(formToggle.Encode()))
+	reqToggle.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqToggle.AddCookie(userCookie)
+	recToggle := httptest.NewRecorder()
+	handler.ServeHTTP(recToggle, reqToggle)
+	if recToggle.Code != http.StatusSeeOther || recToggle.Header().Get("Location") != "/?q=SHOP" {
+		t.Fatalf("POST /aliases/1/status with q=SHOP -> %d %q, want 303 /?q=SHOP", recToggle.Code, recToggle.Header().Get("Location"))
+	}
+
+	formDel := url.Values{
+		"csrf_token": {csrf},
+		"q":          {"SHOP"},
+	}
+	reqDel := httptest.NewRequest(http.MethodPost, "/aliases/3/delete", strings.NewReader(formDel.Encode()))
+	reqDel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDel.AddCookie(userCookie)
+	recDel := httptest.NewRecorder()
+	handler.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusSeeOther || recDel.Header().Get("Location") != "/?q=SHOP" {
+		t.Fatalf("POST /aliases/3/delete with q=SHOP -> %d %q, want 303 /?q=SHOP", recDel.Code, recDel.Header().Get("Location"))
+	}
+
+	// 6. User without alias prefix does not see the alias search bar.
+	noPrefixCookie, _ := loginTestUser(t, handler, "noprefix@example.net", "SearchPass!2026", totpSecret)
+	reqNoPrefix := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqNoPrefix.AddCookie(noPrefixCookie)
+	recNoPrefix := httptest.NewRecorder()
+	handler.ServeHTTP(recNoPrefix, reqNoPrefix)
+	if strings.Contains(recNoPrefix.Body.String(), `id="self-alias-search"`) {
+		t.Fatal("did not expect alias search bar when account has no prefix")
+	}
+}
