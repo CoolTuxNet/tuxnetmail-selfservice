@@ -22,10 +22,14 @@ jobs:
       - name: Get version and image metadata
         id: meta
         run: |
+          read_arg() {
+            tr -d '\r' < Containerfile | sed -nE "s/^ARG $1=\"(.*)\"\$/\1/p" | head -n 1
+          }
+
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             APP_VERSION="${GITHUB_REF_NAME#v}"
           else
-            APP_VERSION=$(grep -E '^ARG VERSION=' Containerfile | cut -d'"' -f2)
+            APP_VERSION=$(read_arg VERSION)
           fi
           if [ -z "${APP_VERSION}" ]; then
             echo "Error: could not determine version from git tag or Containerfile" >&2
@@ -37,9 +41,21 @@ jobs:
             TAG="${APP_VERSION}"
           fi
           IMAGE_LOWER=$(printf '%s' "${IMAGE}" | tr '[:upper:]' '[:lower:]')
-          echo "version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "image=${IMAGE_LOWER}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=${APP_VERSION}"
+            echo "tag=${TAG}"
+            echo "image=${IMAGE_LOWER}"
+          } >> "$GITHUB_OUTPUT"
+
+          for key in PROGRAM DESCRIPTION_DE DESCRIPTION_EN AUTHOR CONTACT REPOSITORY GITHUB LICENSE LICENSE_SPDX; do
+            val=$(read_arg "${key}")
+            if [ -z "${val}" ]; then
+              echo "Error: missing required ARG ${key} in Containerfile" >&2
+              exit 1
+            fi
+            lower_key=$(printf '%s' "${key}" | tr '[:upper:]' '[:lower:]')
+            printf '%s=%s\n' "${lower_key}" "${val}" >> "$GITHUB_OUTPUT"
+          done
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -62,6 +78,15 @@ jobs:
             linux/amd64
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
+            PROGRAM=${{ steps.meta.outputs.program }}
+            DESCRIPTION_DE=${{ steps.meta.outputs.description_de }}
+            DESCRIPTION_EN=${{ steps.meta.outputs.description_en }}
+            AUTHOR=${{ steps.meta.outputs.author }}
+            CONTACT=${{ steps.meta.outputs.contact }}
+            REPOSITORY=${{ steps.meta.outputs.repository }}
+            GITHUB=${{ steps.meta.outputs.github }}
+            LICENSE=${{ steps.meta.outputs.license }}
+            LICENSE_SPDX=${{ steps.meta.outputs.license_spdx }}
           push: false
 
       - name: Login to Container Registry
@@ -80,5 +105,14 @@ jobs:
             linux/amd64
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
+            PROGRAM=${{ steps.meta.outputs.program }}
+            DESCRIPTION_DE=${{ steps.meta.outputs.description_de }}
+            DESCRIPTION_EN=${{ steps.meta.outputs.description_en }}
+            AUTHOR=${{ steps.meta.outputs.author }}
+            CONTACT=${{ steps.meta.outputs.contact }}
+            REPOSITORY=${{ steps.meta.outputs.repository }}
+            GITHUB=${{ steps.meta.outputs.github }}
+            LICENSE=${{ steps.meta.outputs.license }}
+            LICENSE_SPDX=${{ steps.meta.outputs.license_spdx }}
           tags: ${{ env.REGISTRY }}/${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
           outputs: type=registry,oci-mediatypes=true

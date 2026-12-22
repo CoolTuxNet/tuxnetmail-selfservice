@@ -7,12 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"tuxnet-mail/internal/aboutmeta"
 	"tuxnet-mail/internal/auth"
 	"tuxnet-mail/internal/backup"
 	"tuxnet-mail/internal/config"
@@ -1555,6 +1558,25 @@ func TestAboutPopupAndDeleteConfirmationPopups(t *testing.T) {
 	if recStatic.Code != http.StatusOK || !strings.Contains(recStatic.Body.String(), `"author"`) {
 		t.Fatalf("GET /static/about.json status=%d, expected 200 with author metadata", recStatic.Code)
 	}
+	if os.Getenv("CONTAINER_BUILD") == "1" {
+		if strings.Contains(recStatic.Body.String(), "${") {
+			t.Fatalf("GET /static/about.json still contains unresolved placeholders in container build: %s", recStatic.Body.String())
+		}
+	} else if strings.Contains(recStatic.Body.String(), "${") {
+		cfBytes, err := os.ReadFile("../../Containerfile")
+		if err != nil {
+			t.Fatalf("read Containerfile: %v", err)
+		}
+		rendered, err := aboutmeta.Render(recStatic.Body.Bytes(), aboutmeta.ParseContainerfileArgs(string(cfBytes)))
+		if err != nil {
+			t.Fatalf("render about.json from Containerfile: %v", err)
+		}
+		parsed, err := loadAboutInfo(fstest.MapFS{"about.json": &fstest.MapFile{Data: rendered}})
+		if err != nil {
+			t.Fatalf("loadAboutInfo(rendered): %v", err)
+		}
+		srv.aboutInfo = parsed
+	}
 
 	// Verify stylesheet declares light/dark color-scheme and dark-mode popover styling.
 	reqCSS := httptest.NewRequest(http.MethodGet, "/static/style.css?v="+srv.styleHash, nil)
@@ -1604,8 +1626,11 @@ func TestAboutPopupAndDeleteConfirmationPopups(t *testing.T) {
 			`id="about-dialog" popover`,
 			"TuxNet-Mail Self-Service Portal",
 			"Marko Oldenburg",
+			"development@cooltux.net",
+			"https://git.cooltux.net/marko/tuxnetmail-selfservice",
 			"<dt>GitHub</dt>",
 			"https://github.com/CoolTuxNet/tuxnetmail-selfservice",
+			"GNU General Public License v3.0 (GPL-3.0-or-later)",
 			tc.wantLabel,
 			tc.wantDesc,
 		} {
