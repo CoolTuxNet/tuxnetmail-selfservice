@@ -1,4 +1,4 @@
-ARG VERSION="0.17.0"
+ARG VERSION="0.17.1"
 ARG PROGRAM="TuxNet-Mail Self-Service Portal"
 ARG DESCRIPTION_DE="Minimalistisches, sicherheitsgehärtetes Go-Webportal zur Verwaltung von E-Mail-Postfächern, Passwörtern, Präfix-Aliasen, Zwei-Faktor-Authentifizierung (2FA), Domains, TLS-Policies und verschlüsselten Datenbank-Backups für PostgreSQL-basierte Mailserver."
 ARG DESCRIPTION_EN="Minimal, security-hardened Go web portal for managing mail accounts, passwords, prefixed aliases, two-factor authentication (2FA), domains, TLS policies, and encrypted database backups for PostgreSQL-backed mail servers."

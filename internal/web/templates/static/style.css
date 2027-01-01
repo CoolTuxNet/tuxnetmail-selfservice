@@ -74,6 +74,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -451,9 +455,15 @@ select:focus {
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  flex: 0 1 420px;
+  flex: 0 1 360px;
   max-width: 100%;
   margin: 0;
+}
+
+.search-bar noscript {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 .search-bar input[type="search"] {

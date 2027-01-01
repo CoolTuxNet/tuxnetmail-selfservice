@@ -9,6 +9,9 @@
   <title>{{.PageTitle}} — {{.T.AppTitle}}</title>
   <link rel="icon" type="image/jpeg" href="/static/TuxNet-Mail_logo.png">
   <link rel="stylesheet" href="/static/style.css?v={{.StyleHash}}">
+  {{if and .Account (not .Account.MustChangePassword)}}
+  <script src="/static/filter.js?v={{.ScriptHash}}" defer></script>
+  {{end}}
 </head>
 
 <body>

@@ -165,12 +165,12 @@
   {{end}}
 </section>
 
-<section class="card card-section" id="admin-accounts-list">
+<section class="card card-section" id="admin-accounts-list" data-realtime-filter>
   <div class="card-header card-header-row">
     <div class="card-header-main">
-      <h2>{{.T.AdminAccountsTitle}} <span class="count-badge{{if .AdminAccountSearchQuery}} count-badge-active{{end}}">{{if .AdminAccountSearchQuery}}{{len .AdminAccounts}} / {{.AdminAccountsTotal}}{{else}}{{.AdminAccountsTotal}}{{end}}</span></h2>
+      <h2>{{.T.AdminAccountsTitle}} <span class="count-badge{{if .AdminAccountSearchQuery}} count-badge-active{{end}}" data-filter-badge="primary" data-total="{{.AdminAccountsTotal}}">{{if .AdminAccountSearchQuery}}{{len .AdminAccounts}} / {{.AdminAccountsTotal}}{{else}}{{.AdminAccountsTotal}}{{end}}</span></h2>
     </div>
-    <form method="get" action="/admin/accounts#admin-accounts-list" class="search-bar" role="search">
+    <form method="get" action="/admin/accounts#admin-accounts-list" class="search-bar" role="search" data-filter-form data-base-url="/admin/accounts#admin-accounts-list" data-server-filtered="{{if .AdminAccountSearchQuery}}true{{else}}false{{end}}">
       <label for="admin-account-search" class="sr-only">{{.T.AdminAccountSearchLabel}}</label>
       <input
         id="admin-account-search"
@@ -181,11 +181,15 @@
         maxlength="128"
         autocomplete="off"
         autocapitalize="none"
-        spellcheck="false">
-      <button type="submit" class="btn btn-outline btn-sm">{{.T.SearchButton}}</button>
-      {{if .AdminAccountSearchQuery}}
-      <a href="/admin/accounts#admin-accounts-list" class="btn btn-ghost btn-sm">{{.T.SearchReset}}</a>
-      {{end}}
+        spellcheck="false"
+        data-filter-input>
+      <button type="button" class="btn btn-ghost btn-sm" data-filter-reset{{if not .AdminAccountSearchQuery}} hidden{{end}}>{{.T.SearchReset}}</button>
+      <noscript>
+        <button type="submit" class="btn btn-outline btn-sm">{{.T.SearchButton}}</button>
+        {{if .AdminAccountSearchQuery}}
+        <a href="/admin/accounts#admin-accounts-list" class="btn btn-ghost btn-sm">{{.T.SearchReset}}</a>
+        {{end}}
+      </noscript>
     </form>
   </div>
 
@@ -194,7 +198,7 @@
   {{end}}
 
   {{if .AdminAccounts}}
-  <div class="table-wrap">
+  <div class="table-wrap" data-filter-table-wrap>
     <table class="alias-table">
       <thead>
         <tr>
@@ -208,7 +212,7 @@
       </thead>
       <tbody>
         {{range .AdminAccounts}}
-        <tr{{if and $.AdminAccountForm.IsEdit (eq .ID $.AdminAccountForm.ID)}} class="row-editing"{{end}}>
+        <tr{{if and $.AdminAccountForm.IsEdit (eq .ID $.AdminAccountForm.ID)}} class="row-editing"{{end}} data-filter-text="{{.Email}}{{if .Prefix}} {{.Prefix}}{{end}}">
           <td>
             <code class="alias-address">{{.Email}}</code>
             {{if eq .ID $.Account.ID}}
@@ -287,10 +291,10 @@
       </tbody>
     </table>
   </div>
-  {{else if .AdminAccountSearchQuery}}
-  <p class="empty-state">{{.AdminAccountSearchEmptyText}}</p>
-  {{else}}
-  <p class="empty-state">{{.T.AdminAccountsEmpty}}</p>
+  {{end}}
+  <p class="empty-state" data-filter-empty data-empty-template="{{.T.AdminAccountSearchEmpty}}"{{if or .AdminAccounts (not .AdminAccountSearchQuery)}} hidden{{end}}>{{if and (not .AdminAccounts) .AdminAccountSearchQuery}}{{.AdminAccountSearchEmptyText}}{{end}}</p>
+  {{if not .AdminAccounts}}
+  <p class="empty-state" data-filter-default-empty{{if .AdminAccountSearchQuery}} hidden{{end}}>{{.T.AdminAccountsEmpty}}</p>
   {{end}}
 </section>
 
@@ -486,12 +490,12 @@
   {{end}}
 </section>
 
-<section class="card card-section" id="admin-aliases-list">
+<section class="card card-section" id="admin-aliases-list" data-realtime-filter>
   <div class="card-header card-header-row">
     <div class="card-header-main">
-      <h2>{{.T.AdminAliasesTitle}} <span class="count-badge{{if .AdminAliasSearchQuery}} count-badge-active{{end}}">{{if .AdminAliasSearchQuery}}{{len .AdminAliases}} / {{.AdminAliasesTotal}}{{else}}{{.AdminAliasesTotal}}{{end}}</span></h2>
+      <h2>{{.T.AdminAliasesTitle}} <span class="count-badge{{if .AdminAliasSearchQuery}} count-badge-active{{end}}" data-filter-badge="primary" data-total="{{.AdminAliasesTotal}}">{{if .AdminAliasSearchQuery}}{{len .AdminAliases}} / {{.AdminAliasesTotal}}{{else}}{{.AdminAliasesTotal}}{{end}}</span></h2>
     </div>
-    <form method="get" action="/admin/aliases#admin-aliases-list" class="search-bar" role="search">
+    <form method="get" action="/admin/aliases#admin-aliases-list" class="search-bar" role="search" data-filter-form data-base-url="/admin/aliases#admin-aliases-list" data-server-filtered="{{if .AdminAliasSearchQuery}}true{{else}}false{{end}}">
       <label for="admin-alias-search" class="sr-only">{{.T.AdminAliasSearchLabel}}</label>
       <input
         id="admin-alias-search"
@@ -502,11 +506,15 @@
         maxlength="128"
         autocomplete="off"
         autocapitalize="none"
-        spellcheck="false">
-      <button type="submit" class="btn btn-outline btn-sm">{{.T.SearchButton}}</button>
-      {{if .AdminAliasSearchQuery}}
-      <a href="/admin/aliases#admin-aliases-list" class="btn btn-ghost btn-sm">{{.T.SearchReset}}</a>
-      {{end}}
+        spellcheck="false"
+        data-filter-input>
+      <button type="button" class="btn btn-ghost btn-sm" data-filter-reset{{if not .AdminAliasSearchQuery}} hidden{{end}}>{{.T.SearchReset}}</button>
+      <noscript>
+        <button type="submit" class="btn btn-outline btn-sm">{{.T.SearchButton}}</button>
+        {{if .AdminAliasSearchQuery}}
+        <a href="/admin/aliases#admin-aliases-list" class="btn btn-ghost btn-sm">{{.T.SearchReset}}</a>
+        {{end}}
+      </noscript>
     </form>
   </div>
 
@@ -515,7 +523,7 @@
   {{end}}
 
   {{if .AdminAliases}}
-  <div class="table-wrap">
+  <div class="table-wrap" data-filter-table-wrap>
     <table class="alias-table">
       <thead>
         <tr>
@@ -527,7 +535,7 @@
       </thead>
       <tbody>
         {{range .AdminAliases}}
-        <tr{{if and $.AdminAliasForm.IsEdit (eq .ID $.AdminAliasForm.ID)}} class="row-editing"{{end}}>
+        <tr{{if and $.AdminAliasForm.IsEdit (eq .ID $.AdminAliasForm.ID)}} class="row-editing"{{end}} data-filter-text="{{.SourceEmail}} {{.DestinationEmail}}">
           <td>
             <code class="alias-address">{{.SourceEmail}}</code>
             {{if not .SourceUsername}}
@@ -571,10 +579,10 @@
       </tbody>
     </table>
   </div>
-  {{else if .AdminAliasSearchQuery}}
-  <p class="empty-state">{{.AdminAliasSearchEmptyText}}</p>
-  {{else}}
-  <p class="empty-state">{{.T.AdminAliasesEmpty}}</p>
+  {{end}}
+  <p class="empty-state" data-filter-empty data-empty-template="{{.T.AdminAliasSearchEmpty}}"{{if or .AdminAliases (not .AdminAliasSearchQuery)}} hidden{{end}}>{{if and (not .AdminAliases) .AdminAliasSearchQuery}}{{.AdminAliasSearchEmptyText}}{{end}}</p>
+  {{if not .AdminAliases}}
+  <p class="empty-state" data-filter-default-empty{{if .AdminAliasSearchQuery}} hidden{{end}}>{{.T.AdminAliasesEmpty}}</p>
   {{end}}
 </section>
 

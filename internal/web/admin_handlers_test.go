@@ -1323,9 +1323,20 @@ func TestAdminAccountsAndAliasesSearch(t *testing.T) {
 	}
 
 	// --- Admin Accounts Search ---
-	// 1. Unfiltered accounts view renders search form and total count badge.
+	// 1. Unfiltered accounts view renders real-time filter controls and total count badge.
 	accAll := getPage("/admin/accounts", "en")
-	for _, want := range []string{`id="admin-account-search"`, `type="search"`, `name="q"`, `<span class="count-badge">3</span>`} {
+	for _, want := range []string{
+		`/static/filter.js?v=` + srv.scriptHash,
+		`id="admin-accounts-list" data-realtime-filter`,
+		`id="admin-account-search"`,
+		`type="search"`,
+		`name="q"`,
+		`data-filter-input`,
+		`data-filter-reset hidden`,
+		`<span class="count-badge" data-filter-badge="primary" data-total="3">3</span>`,
+		`data-filter-text="bruno.klein@example.com bk-"`,
+		`data-filter-empty`,
+	} {
 		if !strings.Contains(accAll, want) {
 			t.Fatalf("GET /admin/accounts missing %q", want)
 		}
@@ -1335,7 +1346,8 @@ func TestAdminAccountsAndAliasesSearch(t *testing.T) {
 	accClara := getPage("/admin/accounts?q=CLARA", "en")
 	for _, want := range []string{
 		`value="CLARA"`,
-		`<span class="count-badge count-badge-active">1 / 3</span>`,
+		`data-server-filtered="true"`,
+		`<span class="count-badge count-badge-active" data-filter-badge="primary" data-total="3">1 / 3</span>`,
 		`href="/admin/accounts?edit=7&amp;q=CLARA"`,
 		`href="/admin/accounts#admin-accounts-list"`,
 	} {
@@ -1402,19 +1414,30 @@ func TestAdminAccountsAndAliasesSearch(t *testing.T) {
 	}
 
 	// --- Admin Aliases Search ---
-	// 6. Unfiltered aliases view renders search form and total count badge.
+	// 6. Unfiltered aliases view renders real-time filter controls and total count badge.
 	aliasAll := getPage("/admin/aliases", "en")
-	for _, want := range []string{`id="admin-alias-search"`, `type="search"`, `name="q"`, `<span class="count-badge">4</span>`} {
+	for _, want := range []string{
+		`id="admin-aliases-list" data-realtime-filter`,
+		`id="admin-alias-search"`,
+		`type="search"`,
+		`name="q"`,
+		`data-filter-input`,
+		`data-filter-reset hidden`,
+		`<span class="count-badge" data-filter-badge="primary" data-total="4">4</span>`,
+		`data-filter-text="sales@example.com bruno.klein@example.com"`,
+		`data-filter-empty`,
+	} {
 		if !strings.Contains(aliasAll, want) {
 			t.Fatalf("GET /admin/aliases missing %q", want)
 		}
 	}
 
-	// 7. Search aliases by source address ("POSTMASTER") and by destination ("external.example").
+	// 7. Search aliases by source address ("POSTMASTER"), destination ("external.example"), and multi-token ("sales bruno").
 	aliasSrc := getPage("/admin/aliases?q=POSTMASTER", "en")
 	for _, want := range []string{
 		`value="POSTMASTER"`,
-		`<span class="count-badge count-badge-active">1 / 4</span>`,
+		`data-server-filtered="true"`,
+		`<span class="count-badge count-badge-active" data-filter-badge="primary" data-total="4">1 / 4</span>`,
 		`href="/admin/aliases?edit=1&amp;q=POSTMASTER"`,
 		`href="/admin/aliases#admin-aliases-list"`,
 	} {
@@ -1425,6 +1448,11 @@ func TestAdminAccountsAndAliasesSearch(t *testing.T) {
 	aliasSrcTbl := tableBody(t, aliasSrc)
 	if !strings.Contains(aliasSrcTbl, `>postmaster@example.net<`) || strings.Contains(aliasSrcTbl, "sales@example.com") {
 		t.Fatal("expected only postmaster@example.net in POSTMASTER alias search")
+	}
+
+	aliasMultiTbl := tableBody(t, getPage("/admin/aliases?q="+url.QueryEscape("sales bruno"), "en"))
+	if !strings.Contains(aliasMultiTbl, `>sales@example.com<`) || strings.Contains(aliasMultiTbl, "postmaster@example.net") {
+		t.Fatal("expected multi-token search 'sales bruno' to match only sales@example.com -> bruno.klein@example.com")
 	}
 
 	aliasDestTbl := tableBody(t, getPage("/admin/aliases?q=external.example", "en"))

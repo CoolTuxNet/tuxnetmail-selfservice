@@ -1727,9 +1727,29 @@ func TestSelfServiceAliasSearch(t *testing.T) {
 
 	srv := newTestServer(t, store)
 	handler := srv.Handler()
+
+	// 0. Static filter.js is served and CSP permits only script-src 'self' (no unsafe-inline).
+	reqJS := httptest.NewRequest(http.MethodGet, "/static/filter.js?v="+srv.scriptHash, nil)
+	recJS := httptest.NewRecorder()
+	handler.ServeHTTP(recJS, reqJS)
+	if recJS.Code != http.StatusOK || !strings.Contains(recJS.Body.String(), "data-realtime-filter") {
+		t.Fatalf("GET /static/filter.js status=%d, expected 200 with realtime filter script", recJS.Code)
+	}
+	csp := recJS.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "unsafe-eval") {
+		t.Fatalf("unexpected CSP header %q", csp)
+	}
+
+	// Unauthenticated login page must not include filter.js.
+	recLogin := httptest.NewRecorder()
+	handler.ServeHTTP(recLogin, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if strings.Contains(recLogin.Body.String(), "/static/filter.js") {
+		t.Fatal("did not expect filter.js script tag on /login page")
+	}
+
 	userCookie, csrf := loginTestUser(t, handler, "clara.fischer@example.net", "SearchPass!2026", totpSecret)
 
-	// 1. Unfiltered dashboard shows search bar (without Reset link) and all 3 aliases.
+	// 1. Unfiltered dashboard shows real-time filter controls (reset hidden) and all 3 aliases.
 	reqAll := httptest.NewRequest(http.MethodGet, "/", nil)
 	reqAll.Header.Set("Accept-Language", "en")
 	reqAll.AddCookie(userCookie)
@@ -1739,13 +1759,23 @@ func TestSelfServiceAliasSearch(t *testing.T) {
 		t.Fatalf("GET / status = %d, want 200", recAll.Code)
 	}
 	allBody := recAll.Body.String()
-	for _, want := range []string{`id="self-alias-search"`, `type="search"`, `name="q"`, `<span class="count-badge">3 / 3</span>`} {
+	for _, want := range []string{
+		`/static/filter.js?v=` + srv.scriptHash,
+		`id="aliases-section" data-realtime-filter`,
+		`id="self-alias-search"`,
+		`type="search"`,
+		`name="q"`,
+		`data-filter-input`,
+		`data-server-filtered="false"`,
+		`data-filter-reset hidden`,
+		`<span class="count-badge">3 / 3</span>`,
+		`data-filter-badge="secondary" data-total="3" hidden`,
+		`data-filter-text="cf-shop@example.net"`,
+		`data-filter-empty`,
+	} {
 		if !strings.Contains(allBody, want) {
-			t.Fatalf("GET / missing search element %q", want)
+			t.Fatalf("GET / missing realtime filter element %q", want)
 		}
-	}
-	if strings.Contains(allBody, `>Reset<`) {
-		t.Fatal("did not expect Reset button when no search query is active")
 	}
 
 	// 2. Case-insensitive search filters aliases, keeps alphabetical order, and shows filtered badge.
@@ -1760,8 +1790,9 @@ func TestSelfServiceAliasSearch(t *testing.T) {
 	searchBody := recSearch.Body.String()
 	for _, want := range []string{
 		`value="SHOP"`,
+		`data-server-filtered="true"`,
 		`<span class="count-badge">3 / 3</span>`,
-		`<span class="count-badge count-badge-active">2 / 3</span>`,
+		`<span class="count-badge count-badge-active" data-filter-badge="secondary" data-total="3">2 / 3</span>`,
 		`href="/#aliases-section"`,
 		`name="q" value="SHOP"`,
 	} {

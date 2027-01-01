@@ -49,6 +49,7 @@ type Server struct {
 	forbiddenTmpl      *template.Template
 	staticFS        fs.FS
 	styleHash       string
+	scriptHash      string
 	aboutInfo       aboutFile
 	now             func() time.Time
 }
@@ -116,6 +117,7 @@ type pageData struct {
 	CurrentPath string
 	AppVersion  string
 	StyleHash   string
+	ScriptHash  string
 	About       aboutView
 	IsAdminPage bool
 	T           i18n.Messages
@@ -231,6 +233,10 @@ func NewServer(cfg *config.Config, store db.Store, logger *slog.Logger) (*Server
 	if err != nil {
 		return nil, fmt.Errorf("hash static style.css: %w", err)
 	}
+	scriptHash, err := computeAssetHash(staticFS, "filter.js")
+	if err != nil {
+		return nil, fmt.Errorf("hash static filter.js: %w", err)
+	}
 	totpCipher, err := auth.NewTOTPCipher(cfg.TOTPEncryptionKey)
 	if err != nil {
 		return nil, fmt.Errorf("init TOTP cipher: %w", err)
@@ -255,6 +261,7 @@ func NewServer(cfg *config.Config, store db.Store, logger *slog.Logger) (*Server
 		forbiddenTmpl:      forbiddenTmpl,
 		staticFS:        staticFS,
 		styleHash:       styleHash,
+		scriptHash:      scriptHash,
 		aboutInfo:       aboutInfo,
 		now:             time.Now,
 	}, nil
@@ -1216,14 +1223,37 @@ func normalizeSearchQuery(raw string) string {
 	return q
 }
 
+func matchesSearchQuery(query string, fields ...string) bool {
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	if len(tokens) == 0 {
+		return true
+	}
+	lowered := make([]string, len(fields))
+	for i, f := range fields {
+		lowered[i] = strings.ToLower(f)
+	}
+	for _, tok := range tokens {
+		matched := false
+		for _, f := range lowered {
+			if strings.Contains(f, tok) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
 func filterSelfAliases(aliases []db.Alias, query string) []db.Alias {
-	needle := strings.ToLower(strings.TrimSpace(query))
-	if needle == "" {
+	if strings.TrimSpace(query) == "" {
 		return aliases
 	}
 	filtered := make([]db.Alias, 0, len(aliases))
 	for _, a := range aliases {
-		if strings.Contains(strings.ToLower(a.SourceEmail()), needle) {
+		if matchesSearchQuery(query, a.SourceEmail()) {
 			filtered = append(filtered, a)
 		}
 	}
@@ -1231,14 +1261,12 @@ func filterSelfAliases(aliases []db.Alias, query string) []db.Alias {
 }
 
 func filterAdminAccounts(accounts []db.Account, query string) []db.Account {
-	needle := strings.ToLower(strings.TrimSpace(query))
-	if needle == "" {
+	if strings.TrimSpace(query) == "" {
 		return accounts
 	}
 	filtered := make([]db.Account, 0, len(accounts))
 	for _, a := range accounts {
-		if strings.Contains(strings.ToLower(a.Email()), needle) ||
-			strings.Contains(strings.ToLower(a.Prefix), needle) {
+		if matchesSearchQuery(query, a.Email(), a.Prefix) {
 			filtered = append(filtered, a)
 		}
 	}
@@ -1246,14 +1274,12 @@ func filterAdminAccounts(accounts []db.Account, query string) []db.Account {
 }
 
 func filterAdminAliases(aliases []db.Alias, query string) []db.Alias {
-	needle := strings.ToLower(strings.TrimSpace(query))
-	if needle == "" {
+	if strings.TrimSpace(query) == "" {
 		return aliases
 	}
 	filtered := make([]db.Alias, 0, len(aliases))
 	for _, a := range aliases {
-		if strings.Contains(strings.ToLower(a.SourceEmail()), needle) ||
-			strings.Contains(strings.ToLower(a.DestinationEmail()), needle) {
+		if matchesSearchQuery(query, a.SourceEmail(), a.DestinationEmail()) {
 			filtered = append(filtered, a)
 		}
 	}
@@ -1392,6 +1418,9 @@ func (s *Server) render(w http.ResponseWriter, tmpl *template.Template, status i
 	}
 	if data.StyleHash == "" {
 		data.StyleHash = s.styleHash
+	}
+	if data.ScriptHash == "" {
+		data.ScriptHash = s.scriptHash
 	}
 	if data.About.Program == "" {
 		data.About = s.aboutForLang(data.T.Lang)

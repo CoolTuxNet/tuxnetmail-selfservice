@@ -125,14 +125,14 @@
   </section>
 </div>
 
-<section class="card card-section" id="aliases-section">
+<section class="card card-section" id="aliases-section"{{if .Account.Prefix}} data-realtime-filter{{end}}>
   <div class="card-header card-header-row">
     <div class="card-header-main">
-      <h2>{{.T.AliasListTitle}}{{if .Account.Prefix}} <span class="count-badge">{{.AliasTotalCount}} / {{.AliasLimit}}</span>{{if .AliasSearchQuery}} <span class="count-badge count-badge-active">{{len .Aliases}} / {{.AliasTotalCount}}</span>{{end}}{{end}}</h2>
+      <h2>{{.T.AliasListTitle}}{{if .Account.Prefix}} <span class="count-badge">{{.AliasTotalCount}} / {{.AliasLimit}}</span> <span class="count-badge count-badge-active" data-filter-badge="secondary" data-total="{{.AliasTotalCount}}"{{if not .AliasSearchQuery}} hidden{{end}}>{{len .Aliases}} / {{.AliasTotalCount}}</span>{{end}}</h2>
       <p class="subtitle">{{.AliasListSubtitleText}}</p>
     </div>
     {{if .Account.Prefix}}
-    <form method="get" action="/#aliases-section" class="search-bar" role="search">
+    <form method="get" action="/#aliases-section" class="search-bar" role="search" data-filter-form data-base-url="/#aliases-section" data-server-filtered="{{if .AliasSearchQuery}}true{{else}}false{{end}}">
       <label for="self-alias-search" class="sr-only">{{.T.AliasSearchLabel}}</label>
       <input
         id="self-alias-search"
@@ -143,11 +143,15 @@
         maxlength="128"
         autocomplete="off"
         autocapitalize="none"
-        spellcheck="false">
-      <button type="submit" class="btn btn-outline btn-sm">{{.T.SearchButton}}</button>
-      {{if .AliasSearchQuery}}
-      <a href="/#aliases-section" class="btn btn-ghost btn-sm">{{.T.SearchReset}}</a>
-      {{end}}
+        spellcheck="false"
+        data-filter-input>
+      <button type="button" class="btn btn-ghost btn-sm" data-filter-reset{{if not .AliasSearchQuery}} hidden{{end}}>{{.T.SearchReset}}</button>
+      <noscript>
+        <button type="submit" class="btn btn-outline btn-sm">{{.T.SearchButton}}</button>
+        {{if .AliasSearchQuery}}
+        <a href="/#aliases-section" class="btn btn-ghost btn-sm">{{.T.SearchReset}}</a>
+        {{end}}
+      </noscript>
     </form>
     {{end}}
   </div>
@@ -161,8 +165,9 @@
 
   {{if not .Account.Prefix}}
   <p class="empty-state">{{.T.AliasListNoPrefix}}</p>
-  {{else if .Aliases}}
-  <div class="table-wrap">
+  {{else}}
+  {{if .Aliases}}
+  <div class="table-wrap" data-filter-table-wrap>
     <table class="alias-table">
       <thead>
         <tr>
@@ -173,7 +178,7 @@
       </thead>
       <tbody>
         {{range .Aliases}}
-        <tr>
+        <tr data-filter-text="{{.SourceEmail}}">
           <td><code class="alias-address">{{.SourceEmail}}</code></td>
           <td class="col-status">
             {{if .Enabled}}
@@ -223,10 +228,11 @@
       </tbody>
     </table>
   </div>
-  {{else if .AliasSearchQuery}}
-  <p class="empty-state">{{.AliasSearchEmptyText}}</p>
-  {{else}}
-  <p class="empty-state">{{.AliasListEmptyText}}</p>
+  {{end}}
+  <p class="empty-state" data-filter-empty data-empty-template="{{.T.AliasSearchEmpty}}"{{if or .Aliases (not .AliasSearchQuery)}} hidden{{end}}>{{if and (not .Aliases) .AliasSearchQuery}}{{.AliasSearchEmptyText}}{{end}}</p>
+  {{if not .Aliases}}
+  <p class="empty-state" data-filter-default-empty{{if .AliasSearchQuery}} hidden{{end}}>{{.AliasListEmptyText}}</p>
+  {{end}}
   {{end}}
 </section>
 {{end}}
